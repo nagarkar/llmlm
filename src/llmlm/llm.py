@@ -881,6 +881,7 @@ class Client:
                     raise BadReply(
                         f"{stage} for {tag}: {last_error}", attempts, raw.text
                     ) from error
+                self.check_spend_cap(stage, tag)
         assert raw is not None
         write_atomic(
             cache_path,
