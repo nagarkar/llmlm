@@ -212,6 +212,25 @@ def test_fields_stored_in_an_image_read_back_and_empty_ones_are_left_out(tmp_pat
     assert cast.image_ext(stamped) == ("png" if blob is PNG else "jpg")
 
 
+@pytest.mark.parametrize("blob", [PNG, JPG])
+def test_new_metadata_takes_precedence_over_existing_fields(tmp_path, blob):
+    original = cast.image_with_metadata(blob, {"authorlm:prompt": "old", "x:n": "1"})
+    updated = cast.image_with_metadata(
+        original, {"authorlm:prompt": "new", "authorlm:caption": "caption"}
+    )
+    path = tmp_path / "image"
+    path.write_bytes(updated)
+    assert cast.read_metadata(path) == {
+        "authorlm:prompt": "new",
+        "authorlm:caption": "caption",
+        "x:n": "1",
+    }
+    assert cast.read_metadata(path, prefix="authorlm") == {
+        "prompt": "new",
+        "caption": "caption",
+    }
+
+
 def test_an_image_authorlm_wrote_before_the_move_still_reads(tmp_path):
     """Bytes built the way authorlm's `_itxt_chunk` built them, not by this module."""
     data = b"authorlm:cast" + b"\x00\x00\x00\x00\x00" + b"dragon=d-01.png;seeker=s-02.png"

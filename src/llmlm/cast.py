@@ -388,6 +388,7 @@ def read_metadata(path: Path, prefix: str | None = None) -> dict[str, str]:
     """The fields `image_with_metadata` stored, read back; empty for an image with none. With a
     `prefix`, only that prefix's fields, named without it."""
     data = Path(path).read_bytes()
+    # image_with_metadata prepends new fields, so the first occurrence wins.
     out: dict[str, str] = {}
     if data.startswith(_PNG_SIG):
         position = 8
@@ -401,7 +402,7 @@ def read_metadata(path: Path, prefix: str | None = None) -> dict[str, str]:
                     rest = rest[2:]  # compression flag and method
                     _language, rest = rest.split(b"\x00", 1)
                     _translated, text = rest.split(b"\x00", 1)
-                    out[keyword.decode("latin-1")] = text.decode("utf-8", "replace")
+                    out.setdefault(keyword.decode("latin-1"), text.decode("utf-8", "replace"))
                 except ValueError:
                     pass
             if kind == b"IEND":
@@ -419,7 +420,7 @@ def read_metadata(path: Path, prefix: str | None = None) -> dict[str, str]:
                 body = data[position + 4 : position + 2 + length].decode("utf-8", "replace")
                 if ": " in body:
                     key, value = body.split(": ", 1)
-                    out[key] = value
+                    out.setdefault(key, value)
             if marker == 0xDA:
                 break
             position += 2 + length
