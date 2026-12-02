@@ -666,3 +666,24 @@ def test_the_day_cap_counts_unsettled_calls(prompt, tmp_path):
     ]
     (logs / "calls.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     assert client(tmp_path).spent_today() == pytest.approx(0.25)
+
+
+def test_the_day_cap_includes_both_rotated_usage_files(tmp_path, monkeypatch):
+    now = clock.utc_now()
+    monkeypatch.setattr(clock, "utc_now", lambda: now)
+    write_usage(tmp_path, 4.0)
+    write_usage(tmp_path, 50.0, days_ago=1)
+    path = tmp_path / "root" / "logs" / "usage.jsonl"
+    path.rename(path.with_name("usage.jsonl.2"))
+    write_usage(tmp_path, 3.0)
+    write_usage(tmp_path, 50.0, kind="chat")
+    path.rename(path.with_name("usage.jsonl.1"))
+    write_usage(tmp_path, 3.0)
+    write_usage(tmp_path, 50.0, cached=True)
+    caller = client(
+        tmp_path, config={**CONFIG, "llm": {"max_usd_per_day": 10.0}}, clock=lambda: now
+    )
+    assert caller.spent_today() == pytest.approx(10.0)
+    with pytest.raises(llm.SpendCapReached) as error:
+        caller.check_spend_cap("greet", "next")
+    assert error.value.cap == llm.DAY_CAP
