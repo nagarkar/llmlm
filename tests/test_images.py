@@ -102,3 +102,18 @@ def test_text_to_image_goes_through_litellm_and_declines_input_images_there():
 def test_the_ledger_line_is_a_count_with_no_invented_cost():
     line = images.usage_line("gemini/gemini-3.1-flash-lite-image", "slot-3")
     assert line["tokens_in"] == 0 and line["cost_usd"] is None and line["stage"] == "illustrations"
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError("read timed out"), urllib.error.URLError("read timed out")]
+)
+def test_exhausted_gemini_retries_raise_an_image_error(failure):
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        raise failure
+
+    with pytest.raises(images.ImageError, match="Gemini image call failed:.*read timed out"):
+        images.generate_image(images.DEFAULT_MODEL, "draw", key="test", urlopen=urlopen)
+    assert len(calls) == 2
