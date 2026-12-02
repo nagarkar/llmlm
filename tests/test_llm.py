@@ -668,6 +668,24 @@ def test_the_day_cap_counts_unsettled_calls(prompt, tmp_path):
     assert client(tmp_path).spent_today() == pytest.approx(0.25)
 
 
+@pytest.mark.parametrize(
+    ("setting", "cap"),
+    [("max_usd_per_run", llm.RUN_CAP), ("max_usd_per_day", llm.DAY_CAP)],
+)
+def test_a_bad_reply_retry_stops_when_the_first_attempt_exhausts_a_cap(
+    prompt, tmp_path, setting, cap
+):
+    script(tmp_path, "bad", "not JSON", tokens=(2_000_000, 2_000_000))
+    caller = client(tmp_path, config={**CONFIG, "llm": {setting: 0.5}})
+    with pytest.raises(llm.SpendCapReached) as error:
+        caller.complete("greet", prompt, {"word": "x"}, tag="bad")
+    assert error.value.cap == cap
+    assert caller.calls == 1
+    assert [line["outcome"] for line in usage_lines(tmp_path)] == ["bad_reply"]
+    assert len(call_lines(tmp_path)) == 2
+    assert not list(caller.cache_dir.glob("*.json"))
+
+
 def test_the_day_cap_includes_both_rotated_usage_files(tmp_path, monkeypatch):
     now = clock.utc_now()
     monkeypatch.setattr(clock, "utc_now", lambda: now)
