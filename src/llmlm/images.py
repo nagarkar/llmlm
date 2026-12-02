@@ -186,7 +186,7 @@ def _gemini(model, prompt, images, key, timeout, urlopen) -> bytes:
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")[:400]
         raise ImageError(f"Gemini image call failed ({error.code}): {detail}") from error
-    except urllib.error.URLError as error:
+    except (TimeoutError, urllib.error.URLError) as error:
         raise ImageError(f"Gemini image call failed: {error}") from error
     for candidate in payload.get("candidates", []):
         for part in candidate.get("content", {}).get("parts", []):
