@@ -639,16 +639,13 @@ class Client:
             today = clock_mod.iso(self.clock())[:10]
             path = self.root / LOGS_DIR / "usage.jsonl"
             total = 0.0
-            for log_path in [
-                path.with_name(f"{path.name}.{generation}") for generation in (2, 1)
-            ] + [path]:
-                for entry in ledger_read(log_path):
-                    if (
-                        str(entry.get("at", "")).startswith(today)
-                        and entry.get("kind") == "api"
-                        and not entry.get("cached")
-                    ):
-                        total += float(entry.get("cost_usd") or 0.0)
+            for entry in ledger_read(path, with_rotated=True):
+                if (
+                    str(entry.get("at", "")).startswith(today)
+                    and entry.get("kind") == "api"
+                    and not entry.get("cached")
+                ):
+                    total += float(entry.get("cost_usd") or 0.0)
             self._spent_before_today = total + self._unsettled_today(today)
         return self._spent_before_today + self.spent_usd
 
