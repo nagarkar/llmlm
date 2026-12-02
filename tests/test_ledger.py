@@ -277,3 +277,21 @@ def test_a_tool_may_stamp_its_lines_with_the_verb_the_run_and_the_client(tmp_pat
     assert line["client"]["session"] == "s1"
     with pytest.raises(schemas.SchemaError):
         ledger.Ledger(folder).usage(usage_event(invocation=3))
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_read_keeps_unicode_line_separators_inside_records(tmp_path, separator):
+    event = usage_event(tag=f"scene{separator}one")
+    ledger.Ledger(tmp_path).usage(event)
+    records = ledger.read(tmp_path / "usage.jsonl")
+    assert len(records) == 1
+    assert records[0]["tag"] == event["tag"]
+
+
+def test_read_skips_a_truncated_utf8_tail_without_losing_good_records(tmp_path, capsys):
+    ledger.Ledger(tmp_path).usage(usage_event(tag="good"))
+    path = tmp_path / "usage.jsonl"
+    with path.open("ab") as file:
+        file.write(b'{"tag": "\xe2')
+    assert [record["tag"] for record in ledger.read(path)] == ["good"]
+    assert "1 malformed line(s) skipped in usage.jsonl" in capsys.readouterr().err

@@ -113,14 +113,14 @@ def _read_file(path: Path, name: str) -> list[dict]:
         return []
     out: list[dict] = []
     skipped = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_bytes().split(b"\n"):
         line = line.strip()
         if not line:
             continue
         try:
             record = json.loads(line)
             schemas.validate(name, record)
-        except (json.JSONDecodeError, schemas.SchemaError):
+        except (UnicodeDecodeError, json.JSONDecodeError, schemas.SchemaError):
             skipped += 1
             continue
         out.append(record)
