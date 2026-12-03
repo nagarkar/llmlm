@@ -230,6 +230,7 @@ class Prices:
     def problems(self, models: Iterable[str] = ()) -> list[str]:
         """What a tool's `doctor` says: a stale cache that could not be refreshed, an override
         past its verification age, and every one of `models` with no price."""
+        unpriced = [model for model in models if self.rates(model) is None]
         out: list[str] = []
         if self.problem:
             out.append(self.problem)
@@ -242,9 +243,8 @@ class Prices:
                     f"price override for {name} was verified {rates.verified}; check "
                     f"{rates.source} and bump the date in llmlm/prices.py OVERRIDES"
                 )
-        for model in models:
-            if self.rates(model) is None:
-                out.append(f"{model} has no price (not in the map or OVERRIDES); its cost is null")
+        for model in unpriced:
+            out.append(f"{model} has no price (not in the map or OVERRIDES); its cost is null")
         return out
 
     def table(self, models: Iterable[str]) -> list[dict]:
