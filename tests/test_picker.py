@@ -148,6 +148,14 @@ def test_the_page_makes_no_request_outside_the_host():
             assert value is None or (value.startswith("/") and not value.startswith("//")), value
 
 
+@pytest.mark.parametrize("field", ["back_url", "post_url", "static_prefix"])
+@pytest.mark.parametrize("separator", ["\t", "\n", "\r"])
+def test_urls_that_become_external_after_browser_normalization_are_declined(field, separator):
+    url = f"/{separator}/elsewhere.example/picker"
+    with pytest.raises(picker.PickerError, match="is not a path on the host"):
+        picker.render(_page(**{field: url}))
+
+
 def test_each_choice_shows_its_title_description_rule_and_note_box_with_a_label():
     text = picker.render(_page())
     tree = _parse(text)
