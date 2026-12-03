@@ -48,7 +48,7 @@ def add_line(row: dict, line: dict) -> None:
     if cost is None and not line.get("cached"):
         row["cost_unknown"] += 1
     else:
-        row["cost_usd"] = round(row["cost_usd"] + float(cost or 0.0), 6)
+        row["cost_usd"] += float(cost or 0.0)
 
 
 def caps(settings_file: Path | None) -> dict:
@@ -80,6 +80,8 @@ def tool_spend(tool: str, folder: Path, settings_file: Path | None, month: str) 
         add_line(total, line)
         add_line(by_stage.setdefault(str(line.get("stage", "?")), empty_row()), line)
         add_line(by_day.setdefault(timestamp[:10], empty_row()), line)
+    for row in [total, *by_stage.values(), *by_day.values()]:
+        row["cost_usd"] = round(row["cost_usd"], 6)
     spend_caps = caps(settings_file)
     problems = [spend_caps.pop("problem")] if spend_caps["problem"] else []
     spend_caps.pop("problem", None)

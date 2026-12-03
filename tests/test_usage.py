@@ -91,3 +91,23 @@ def test_the_row_helpers_are_public_so_a_tool_can_group_lines_its_own_way():
         usage.add_line(row, line)
     assert (row["calls"], row["cost_unknown"], row["chat"]) == (2, 1, 1)
     assert row["cost_usd"] == 0.5 and row["tokens_in"] == 11
+
+
+def test_spend_rounds_after_summing_the_ledger_costs(tmp_path):
+    for _ in range(3):
+        spend(
+            tmp_path,
+            "2026-10-05",
+            tokens_in=10,
+            tokens_out=1,
+            model="gemini/gemini-2.5-flash-lite",
+            cost_usd=0.0000014,
+        )
+    board = usage.model_spend({"tool": tmp_path}, "2026-10")
+    tool = board["tools"]["tool"]
+    assert tool["total"]["calls"] == 3
+    assert tool["total"]["cost_usd"] == 0.000004
+    assert tool["by_stage"]["cleanup"]["cost_usd"] == 0.000004
+    assert tool["by_day"]["2026-10-05"]["cost_usd"] == 0.000004
+    assert tool["biggest_day_usd"] == 0.000004
+    assert board["cost_usd"] == 0.000004
