@@ -186,12 +186,13 @@ class Prices:
             for name, row in rows.items()
             if name in before and before[name] != row
         ]
-        self._cache = {
+        cache = {
             "checked_at": clock_mod.iso(self.clock()),
             "source": SOURCE_URL,
             "models": rows,
         }
-        write_atomic(self.path, json.dumps(self._cache, indent=1, sort_keys=True))
+        write_atomic(self.path, json.dumps(cache, indent=1, sort_keys=True))
+        self._cache = cache
         self.problem = None
         if changed:
             self.notify(changed)

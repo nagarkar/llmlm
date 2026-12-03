@@ -153,3 +153,26 @@ def test_rows_from_the_map_drop_unpriced_entries():
 def test_rates_price_cache_reads_and_writes(tokens):
     rates = Rates(1.0, 2.0, 0.1, 1.25)
     assert rates.usd(*tokens) in (1.0, 1.35)
+
+
+def test_a_failed_cache_write_does_not_prevent_a_later_refresh(tmp_path, monkeypatch):
+    first, _ = cache(tmp_path)
+    first.refresh()
+    before = first.path.read_text()
+    later, fetches = cache(
+        tmp_path, now=NOW + timedelta(days=8), fetch=lambda: litellm_map(input_cost=4e-7)
+    )
+
+    def unwritable(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(prices, "write_atomic", unwritable)
+        with pytest.raises(OSError, match="disk full"):
+            later.refresh()
+    assert later.path.read_text() == before
+    assert later.stale()
+    assert later.refresh()["refreshed"] is True
+    assert len(fetches) == 2
+    reloaded, _ = cache(tmp_path, now=NOW + timedelta(days=8))
+    assert reloaded.rates(FLASH).input_per_m == 0.4
