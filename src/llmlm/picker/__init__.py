@@ -172,6 +172,9 @@ def static_file(name: str) -> StaticFile | None:
 
 
 def _on_host(url: str) -> bool:
+    # Browsers strip tabs and line breaks before interpreting the URL's host.
+    if any(char in url for char in "\t\r\n"):
+        return False
     return url.startswith("/") and not url.startswith("//") and "\\" not in url
 
 
