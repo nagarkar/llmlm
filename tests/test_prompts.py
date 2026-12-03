@@ -92,3 +92,11 @@ def test_expected_output_tokens_is_optional_front_matter(tmp_path):
     sized = front[: -len("---\n")] + "expected_output_tokens = 150\n---\n"
     (tmp_path / "sized_v1.md").write_text(sized + "Say {word}.\n")
     assert prompts.load("sized", directories=[tmp_path]).expected_output_tokens == 150
+
+
+def test_listing_rejects_the_same_version_in_two_directories(tmp_path):
+    one = write_prompt(tmp_path / "one")
+    two = write_prompt(tmp_path / "two", body="Different {word}.\n")
+    with pytest.raises(prompts.PromptError, match="in two places") as raised:
+        prompts.list_prompts(iter([one.parent, two.parent]))
+    assert str(one) in str(raised.value) and str(two) in str(raised.value)

@@ -171,5 +171,9 @@ def load(
 
 
 def list_prompts(directories: Iterable[Path] | None = None) -> list[Prompt]:
-    paths = [path for directory in _searched(directories) for path in directory.glob("*.md")]
-    return [_checked(path) for path in sorted(paths, key=lambda path: (path.name, str(path)))]
+    searched = _searched(directories)
+    paths = [path for directory in searched for path in directory.glob("*.md")]
+    listed = [_checked(path) for path in sorted(paths, key=lambda path: (path.name, str(path)))]
+    for prompt_id in sorted({prompt.id for prompt in listed}):
+        versions(prompt_id, searched)
+    return listed
