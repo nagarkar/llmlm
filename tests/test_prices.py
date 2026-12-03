@@ -153,3 +153,18 @@ def test_rows_from_the_map_drop_unpriced_entries():
 def test_rates_price_cache_reads_and_writes(tokens):
     rates = Rates(1.0, 2.0, 0.1, 1.25)
     assert rates.usd(*tokens) in (1.0, 1.35)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_doctor_reports_the_result_of_its_own_refresh(tmp_path, offline):
+    def fetching():
+        if offline:
+            raise OSError("no route to host")
+        return litellm_map()
+
+    table, _ = cache(tmp_path, fetch=fetching, overrides=())
+    problems = table.problems([FLASH])
+    if offline:
+        assert any("fetch of" in problem and "no route to host" in problem for problem in problems)
+    else:
+        assert problems == []
