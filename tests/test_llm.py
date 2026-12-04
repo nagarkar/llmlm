@@ -189,6 +189,48 @@ def test_a_call_records_full_provenance_and_the_ledger(prompt, tmp_path):
     assert "[greet]" in log.read_text() and "Say hello." in log.read_text()
 
 
+@pytest.mark.parametrize("messages_call", [False, True])
+@pytest.mark.parametrize(
+    ("transport_cost", "fallback_cost", "expected"),
+    [
+        (None, None, None),
+        (None, 0.0, 0.0),
+        (None, 0.5, 0.5),
+        (0.25, 0.5, 0.25),
+        (0.0, 0.5, 0.0),
+    ],
+)
+def test_both_call_interfaces_preserve_costs_and_account_only_uncached_calls(
+    prompt, tmp_path, monkeypatch, messages_call, transport_cost, fallback_cost, expected
+):
+    class Stub:
+        name = "stub"
+
+        def send(self, model, messages, params, *, tag):
+            return llm.RawReply('{"greeting": "hello"}', 100, 20, transport_cost)
+
+    caller = client(tmp_path)
+    caller.transport = Stub()
+    monkeypatch.setattr(caller.prices, "price_usd", lambda *args: fallback_cost)
+
+    def invoke():
+        if messages_call:
+            return caller.complete_messages(
+                "greeting", [{"role": "user", "content": "Say hello."}], tag="t0"
+            )
+        return caller.complete("greet", prompt, {"word": "hello"}, tag="t0")
+
+    reply = invoke()
+    assert reply.cost_usd == expected and reply.cached is False
+    assert caller.calls == 1
+    assert caller.spent_usd == (expected or 0.0)
+    cached = invoke()
+    assert cached.cached is True and cached.cost_usd == 0.0
+    assert caller.calls == 1
+    assert caller.spent_usd == (expected or 0.0)
+    assert [line["cost_usd"] for line in usage_lines(tmp_path)] == [expected, 0.0]
+
+
 def test_identical_payloads_never_bill_twice(prompt, tmp_path):
     scripts = script(tmp_path, "t0", json.dumps({"greeting": "hello"}))
     caller = client(tmp_path)

@@ -844,18 +844,7 @@ class Client:
         parsed = None
         while attempts < 2:
             attempts += 1
-            started = time.monotonic()
-            raw = self._send(stage, prompt, model, messages, params, tag)
-            elapsed = time.monotonic() - started
-            if raw.cost_usd is None:
-                # the transport had no price for it; the price cache may
-                priced = self.prices.price_usd(
-                    model, raw.tokens_in, raw.tokens_out, raw.cache_read, raw.cache_write
-                )
-                if priced is not None:
-                    raw = replace(raw, cost_usd=priced)
-            self.calls += 1
-            self.spent_usd += raw.cost_usd or 0.0
+            raw, elapsed = self._send_and_account(stage, prompt, model, messages, params, tag)
             self._log(stage, tag, payload_hash, messages, raw, elapsed, attempts)
             if self.capped and raw.cost_usd is None:
                 # A run must not be able to outspend its cap and a cost is never estimated, so
@@ -1076,17 +1065,7 @@ class Client:
             params["allowed_openai_params"] = ["reasoning_effort"]
         if (timeout or section.get("timeout_seconds")) and self.transport.name == "litellm":
             params["timeout"] = float(timeout or section["timeout_seconds"])
-        started = time.monotonic()
-        raw = self._send(stage, prompt, model, messages, params, tag)
-        elapsed = time.monotonic() - started
-        if raw.cost_usd is None:
-            priced = self.prices.price_usd(
-                model, raw.tokens_in, raw.tokens_out, raw.cache_read, raw.cache_write
-            )
-            if priced is not None:
-                raw = replace(raw, cost_usd=priced)
-        self.calls += 1
-        self.spent_usd += raw.cost_usd or 0.0
+        raw, elapsed = self._send_and_account(stage, prompt, model, messages, params, tag)
         self.log_block(
             stage,
             f"{tag} payload={payload_hash[:12]} {elapsed:.1f}s in={raw.tokens_in} "
@@ -1213,6 +1192,24 @@ class Client:
             except ValueError as error:
                 raise BadReply(str(error), attempts, text) from error
         return parsed
+
+    def _send_and_account(
+        self, stage: str, prompt: Prompt, model: str, messages: list[dict], params: dict, tag: str
+    ) -> tuple[RawReply, float]:
+        """Time the send, fill a missing cost and account for the returned reply."""
+        started = time.monotonic()
+        raw = self._send(stage, prompt, model, messages, params, tag)
+        elapsed = time.monotonic() - started
+        if raw.cost_usd is None:
+            # the transport had no price for it; the price cache may
+            priced = self.prices.price_usd(
+                model, raw.tokens_in, raw.tokens_out, raw.cache_read, raw.cache_write
+            )
+            if priced is not None:
+                raw = replace(raw, cost_usd=priced)
+        self.calls += 1
+        self.spent_usd += raw.cost_usd or 0.0
+        return raw, elapsed
 
     def _send(
         self, stage: str, prompt: Prompt, model: str, messages: list[dict], params: dict, tag: str
