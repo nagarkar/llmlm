@@ -76,6 +76,22 @@ def test_any_other_failure_fails_the_step_without_a_retry(failure):
     assert len(calls) == 1 and sleeps == []
 
 
+def test_an_explicit_non_retry_status_is_not_overridden_by_the_error_text(capsys):
+    failure = VendorFailure("ServiceUnavailableError: model overloaded", 503)
+    sleeps = []
+    transport, calls = _transport([failure], sleeps)
+    with pytest.raises(llm.VendorError, match="model overloaded") as raised:
+        transport.send("gemini/gemini-3.1-flash-lite", [], {}, tag="v-b0")
+    assert raised.value.__cause__ is failure
+    assert len(calls) == 1 and sleeps == []
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("text, status", [("rate limit", 429), ("overloaded", 529)])
+def test_errors_without_a_status_code_still_use_their_text(text, status):
+    assert llm.retry_status(VendorFailure(text)) == status
+
+
 def test_retries_are_bounded(capsys):
     sleeps = []
     transport, calls = _transport([VendorFailure("429", 429) for _ in range(9)], sleeps)

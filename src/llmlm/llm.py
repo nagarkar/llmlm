@@ -286,11 +286,13 @@ def profile_row(model: str, params: dict, rejected: list[str]) -> str:
 
 def retry_status(error: BaseException) -> int | None:
     """429 or 529 when `error` is a rate limit or an overload, else None.
-    Read from the exception's status code, then from its text (vendors
-    wrap these differently)."""
+    Read from the exception's status code, falling back to its text only
+    when no code is available (vendors wrap these differently)."""
     code = getattr(error, "status_code", None)
     if code in RETRY_STATUSES:
         return int(code)
+    if code is not None:
+        return None
     text = str(error).lower()
     if "429" in text or "rate limit" in text or "resource_exhausted" in text:
         return 429
