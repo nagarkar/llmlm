@@ -225,3 +225,19 @@ def test_an_unpriceable_reply_costs_null():
     )
     raw = transport.send("gemini/gemini-3.1-flash-lite", [], {}, tag="t")
     assert raw.cost_usd is None and raw.tokens_in == 3 and raw.tokens_out == 1
+
+
+def test_an_anthropic_call_carries_the_custom_headers_and_other_vendors_do_not(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "anthropic-workspace-id:wrkspc_1\nx-a: b:c")
+    transport, calls = _transport([], [])
+    transport.send("anthropic/claude-haiku-4-5", [], {}, tag="t")
+    transport.send("gemini/gemini-3.1-flash-lite", [], {}, tag="t")
+    assert calls[0]["extra_headers"] == {"anthropic-workspace-id": "wrkspc_1", "x-a": "b:c"}
+    assert "extra_headers" not in calls[1]
+
+
+def test_without_custom_headers_an_anthropic_call_is_unchanged(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+    transport, calls = _transport([], [])
+    transport.send("anthropic/claude-haiku-4-5", [], {}, tag="t")
+    assert "extra_headers" not in calls[0]

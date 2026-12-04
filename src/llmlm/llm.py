@@ -348,6 +348,17 @@ def _usage_int(holder: Any, name: str) -> int:
     return int(value or 0)
 
 
+def custom_headers(model: str) -> dict[str, str]:
+    """The extra headers an Anthropic call carries, from ANTHROPIC_CUSTOM_HEADERS ("name: value",
+    one per line), which Anthropic's own SDK reads and litellm does not. An organization key needs
+    it: without `anthropic-workspace-id: wrkspc_…` Anthropic turns every call down."""
+    if not model.startswith("anthropic/"):
+        return {}
+    lines = os.environ.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines()
+    pairs = (line.split(":", 1) for line in lines if ":" in line)
+    return {name.strip(): value.strip() for name, value in pairs}
+
+
 class LiteLLMTransport:
     """The vendor adapter. `completion`, `cost` and `sleep` are injectable so
     the retry rule is tested offline; by default they are litellm's."""
@@ -370,6 +381,9 @@ class LiteLLMTransport:
                 lambda response: litellm.completion_cost(completion_response=response)
             )
         params = {"timeout": REQUEST_TIMEOUT_S, **params}
+        headers = custom_headers(model)
+        if headers:
+            params["extra_headers"] = {**headers, **params.get("extra_headers", {})}
         response: Any = None
         attempt = 1
         while attempt <= MAX_ATTEMPTS:
