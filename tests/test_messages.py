@@ -183,6 +183,28 @@ def test_an_endpoint_effort_is_passed_through_not_checked_against_litellms_map(t
     assert "allowed_openai_params" not in transport.sent[1][2]
 
 
+@pytest.mark.parametrize(
+    ("model", "supports_json"),
+    [
+        (OPUS, False),
+        ("vendor/no-row-yet", False),
+        (GEMINI, True),
+        ("gemini/gemini-3.1-flash-lite", True),
+    ],
+)
+def test_an_explicit_json_object_request_respects_the_model_profile(tmp_path, model, supports_json):
+    transport = Recorder()
+    client = _client(tmp_path, transport)
+    client.complete_messages(
+        "writing", _blocks(), tag="b", model=model, response_format={"type": "json_object"}
+    )
+    params = transport.sent[0][2]
+    if supports_json:
+        assert params["response_format"] == {"type": "json_object"}
+    else:
+        assert "response_format" not in params
+
+
 def test_a_json_schema_goes_to_a_model_that_honours_it_and_steps_down_elsewhere(tmp_path):
     schema = {
         "type": "json_schema",

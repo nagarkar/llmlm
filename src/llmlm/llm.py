@@ -1056,6 +1056,8 @@ class Client:
         if response_format:
             if response_format.get("type") == "json_schema" and not profile.json_schema:
                 response_format = {"type": "json_object"} if profile.json_mode else None
+            elif response_format.get("type") == "json_object" and not profile.json_mode:
+                response_format = None
             if response_format:
                 params["response_format"] = response_format
         if api_base and reasoning_effort:
