@@ -40,6 +40,18 @@ def test_load_takes_the_newest_version_or_the_one_asked_for(tmp_path):
         prompts.load("absent", directories=[tmp_path])
 
 
+def test_a_prompt_id_with_brackets_is_loaded_literally(tmp_path):
+    prompt_id = "greeting[formal]"
+    first = write_prompt(tmp_path, prompt_id=prompt_id, version=1)
+    newest = write_prompt(tmp_path, prompt_id=prompt_id, version=2)
+    directories = [tmp_path]
+    assert [prompt.path for prompt in prompts.list_prompts(directories)] == [first, newest]
+    assert prompts.load(prompt_id, directories=directories).path == newest
+    assert prompts.load(prompt_id, version=1, directories=directories).path == first
+    assert prompts.load(first.stem, directories=directories).path == first
+    assert prompts.versions(prompt_id, directories) == {1: first, 2: newest}
+
+
 def test_a_file_whose_name_and_front_matter_disagree_is_declined(tmp_path):
     (tmp_path / "greeting_v7.md").write_text(FRONT.format(id="greeting", version=1) + "x\n")
     with pytest.raises(prompts.PromptError, match="greeting_v7.md"):

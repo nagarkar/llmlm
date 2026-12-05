@@ -28,6 +28,7 @@ import string
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from glob import escape
 from pathlib import Path
 
 _REQUIRED = ("id", "version", "stage", "output_schema", "config_section")
@@ -134,7 +135,7 @@ def versions(prompt_id: str, directories: Iterable[Path] | None = None) -> dict[
     """Every version file of `prompt_id`, by version number."""
     out: dict[int, Path] = {}
     for directory in _searched(directories):
-        for path in directory.glob(f"{prompt_id}_v*.md"):
+        for path in directory.glob(f"{escape(prompt_id)}_v*.md"):
             match = _FILENAME.match(path.name)
             if not (match and match["id"] == prompt_id):
                 continue
