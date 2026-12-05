@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 
 from . import llm
 from .prices import Prices
@@ -63,11 +65,17 @@ class TypeSafeTransport:
                 if attempt == llm.MAX_ATTEMPTS:
                     raise llm.VendorError(f"typesafe: HTTP {response.status_code} for {tag}")
                 wait_header = str(response.headers.get("retry-after", ""))
-                wait = (
-                    float(wait_header)
-                    if wait_header.replace(".", "", 1).isdigit()
-                    else llm.RETRY_SLEEP_S * attempt
-                )
+                if wait_header.replace(".", "", 1).isdigit():
+                    wait = float(wait_header)
+                else:
+                    wait = llm.RETRY_SLEEP_S * attempt
+                    try:
+                        retry_at = parsedate_to_datetime(wait_header)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=UTC)
+                        wait = max(0.0, retry_at.timestamp() - time.time())
+                    except (TypeError, ValueError, OverflowError):
+                        pass
                 llm.say_retry("typesafe", response.status_code, tag, attempt, wait)
                 self._sleep(wait)
                 continue

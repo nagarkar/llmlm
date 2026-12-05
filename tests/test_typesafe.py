@@ -35,6 +35,33 @@ def test_typesafe_retries_429_and_529_only_and_says_so(capsys):
     assert capsys.readouterr().err.count("retry") == 2
 
 
+@pytest.mark.parametrize("status", [429, 529])
+@pytest.mark.parametrize(
+    "header,wait",
+    [
+        ("Thu, 01 Jan 1970 00:02:00 GMT", 60.0),
+        ("Thu Jan  1 00:02:00 1970", 60.0),
+        ("Thu, 01 Jan 1970 00:00:00 GMT", 0.0),
+        ("12", 12.0),
+        ("", llm.RETRY_SLEEP_S),
+        ("not a date", llm.RETRY_SLEEP_S),
+    ],
+)
+def test_typesafe_honors_retry_after_dates_and_seconds(monkeypatch, status, header, wait):
+    monkeypatch.setattr(typesafe.time, "time", lambda: 60.0)
+    calls, sleeps = [], []
+    transport = typesafe.TypeSafeTransport(
+        post=_post(
+            [_resp(status, headers={"retry-after": header}), _resp(200, {"ok": 1})],
+            calls,
+        ),
+        sleep=sleeps.append,
+    )
+    assert transport.send({"q": 1}, tag="retry-after") == {"ok": 1}
+    assert sleeps == [wait]
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize("status", [500, 502, 503])
 def test_typesafe_fails_a_5xx_at_once(status):
     calls, sleeps = [], []
