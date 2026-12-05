@@ -140,7 +140,7 @@ class CacheMiss(RuntimeError):
 
 
 class NotConfigured(RuntimeError):
-    pass
+    """The requested model-call stage is not configured."""
 
 
 # ---- model profiles (authorlm's table pattern) ------------------------
