@@ -17,7 +17,7 @@ llmlm is a library. It has no command line; a tool's own `usage`, `doctor` and r
 | A tool's month of spend for its `usage` verb | `llmlm.usage.tool_spend(name, ledger_folder, settings_file, "YYYY-MM")` |
 | Keep a character looking the same across rendered pictures (plates as references, candidate names, the record inside each image, the model-and-size pin) | `llmlm.cast`: `render(folder, slug, Request(...), [Character(slug, plate)], resolve_pin(ensure_pin(folder, model, size)), Settings(series=..., prefix=...))`; the caller keeps its own picks |
 | Let the owner pick among candidate images on a host app's own page (no server here) | `llmlm.picker`: `render(Page(title, back_text, back_url, post_url, [Choice(id, title, [Candidate(file, url)], picks=..., several=...)]))` for the HTML, `static_file(name)` for `picker.css` and `picker.js`, `read_reply(body, page)` for the posted picks and notes or its problems as sentences; the host records them. Example host: `tests/picker_example_host.py` |
-| Run the consumers' tests against this working tree | `tools/check-consumers.sh [name ...]` (also the pre-push hook) |
+| Run the consumers' tests against this working tree | `tools/check-consumers.sh [name ...]` (also the pre-push hook). Local runs install nothing, so they are safe from a worktree; never `pip install -e` a worktree of llmlm into a tool's venv, because every live tool then runs from that folder |
 
 - Tests never call a model or the network: the scripted transport (`<dir>/<stage>/<tag>.json`) or a recorded cache directory serves replies. A test that prices anything builds `llmlm.prices.Prices(tmp_path / "prices.json", fetch=...)`; the machine-wide cache under `~/.llmlm/` is never read by a test.
 - The reply-cache key (`payload_sha256`) never changes.
@@ -31,6 +31,14 @@ Set by the owner, never by an agent (metalm `operations.md#repo-secrets`). Check
 | Secret | Scope | Read by | Set |
 |---|---|---|---|
 | `CONSUMERS_TOKEN` | fine-grained PAT, Contents read-only on the eight consumer repos in `consumers.toml`, with an expiry | `.github/workflows/consumers.yml` (`tools/check-consumers.sh --ci`) | `gh secret set CONSUMERS_TOKEN --repo nagarkar/llmlm`, value pasted at the prompt; create it at https://github.com/settings/personal-access-tokens |
+
+Keys in the tools' own `.env` files are the owner's too. An **Anthropic organization key** (one that belongs to no single workspace) also needs the workspace named on every call, or Anthropic answers with an error about the workspace id. Beside `ANTHROPIC_API_KEY` the `.env` carries:
+
+```
+ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id:<workspace id>
+```
+
+The id (`wrkspc_…`, not a secret) is on https://platform.claude.com/settings/workspaces: ask the owner to open the workspace and copy it. Anthropic's SDK reads the variable itself; llmlm passes it to litellm, which does not (`custom_headers` in `src/llmlm/llm.py`).
 
 ## Merging
 
