@@ -81,6 +81,19 @@ def test_a_missing_ledger_or_unreadable_settings_is_a_problem_and_nothing_is_cre
     assert usage.caps(None) == {"per_run_usd": None, "per_day_usd": None, "problem": ""}
 
 
+def test_invalid_settings_encoding_is_reported_without_losing_spend_totals(tmp_path):
+    folders, settings = ledgers(tmp_path)
+    settings["ytlm"].write_bytes(b"# caf\xe9\n[llm]\nmax_usd_per_run = 2.0\n")
+
+    board = usage.model_spend(folders, "2026-10", settings)
+
+    assert board["cost_usd"] == 0.75
+    assert board["tools"]["ytlm"]["per_run_usd"] is None
+    assert board["tools"]["ytlm"]["per_day_usd"] is None
+    assert board["tools"]["beelm"]["per_run_usd"] == 0.5
+    assert board["problems"] == [f"cannot read {settings['ytlm']}: UnicodeDecodeError"]
+
+
 def test_the_row_helpers_are_public_so_a_tool_can_group_lines_its_own_way():
     row = usage.empty_row()
     for line in (

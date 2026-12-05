@@ -59,7 +59,7 @@ def caps(settings_file: Path | None) -> dict:
         return spend_caps
     try:
         table = tomllib.loads(Path(settings_file).read_text("utf-8")).get("llm", {})
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         return spend_caps | {"problem": f"cannot read {settings_file}: {type(error).__name__}"}
     for key, name in (("per_run_usd", "max_usd_per_run"), ("per_day_usd", "max_usd_per_day")):
         value = table.get(name) if isinstance(table, dict) else None
