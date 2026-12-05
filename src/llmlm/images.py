@@ -22,6 +22,7 @@ Terms:
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import os
@@ -188,6 +189,8 @@ def _gemini(model, prompt, images, key, timeout, urlopen) -> bytes:
         raise ImageError(f"Gemini image call failed ({error.code}): {detail}") from error
     except (TimeoutError, urllib.error.URLError) as error:
         raise ImageError(f"Gemini image call failed: {error}") from error
+    except http.client.IncompleteRead as error:
+        raise ImageError("Gemini image call failed: incomplete response; re-render") from error
     for candidate in payload.get("candidates", []):
         for part in candidate.get("content", {}).get("parts", []):
             blob = part.get("inlineData") or part.get("inline_data")
