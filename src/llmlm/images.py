@@ -110,7 +110,10 @@ def _text_to_image(model, prompt, size, timeout, image_generation) -> bytes:
         )
     except Exception as error:  # noqa: BLE001 - a vendor's own types; one readable sentence
         raise ImageError(f"image model '{model}' failed: {str(error).strip()[:300]}") from error
-    data = (response["data"] if isinstance(response, dict) else response.data)[0]
+    items = response["data"] if isinstance(response, dict) else response.data
+    if not items:
+        raise ImageError(f"image model '{model}' returned no image data")
+    data = items[0]
     b64 = data["b64_json"] if isinstance(data, dict) else data.b64_json
     if not b64:
         raise ImageError(f"image model '{model}' returned no image data")
