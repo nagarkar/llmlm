@@ -71,7 +71,10 @@ def caps(settings_file: Path | None) -> dict:
 def tool_spend(tool: str, folder: Path, settings_file: Path | None, month: str) -> dict:
     """One tool's model spend for `month` (YYYY-MM): totals, by stage, by day, and its caps."""
     path = Path(folder) / "usage.jsonl"
-    found = path.exists() or path.with_name("usage.jsonl.1").exists()
+    found = path.exists() or any(
+        path.with_name(f"{path.name}.{generation}").exists()
+        for generation in range(1, ledger.GENERATIONS + 1)
+    )
     total, by_stage, by_day = empty_row(), {}, {}
     for line in ledger.read(path, with_rotated=True):
         timestamp = str(line.get("at", ""))

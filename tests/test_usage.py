@@ -94,6 +94,22 @@ def test_invalid_settings_encoding_is_reported_without_losing_spend_totals(tmp_p
     assert board["problems"] == [f"cannot read {settings['ytlm']}: UnicodeDecodeError"]
 
 
+def test_the_board_recognizes_a_ledger_with_only_the_oldest_generation(tmp_path):
+    folder = tmp_path / "logs"
+    spend(folder, "2026-10-05")
+    path = folder / "usage.jsonl"
+    path.rename(folder / "usage.jsonl.2")
+    before = {file: file.read_bytes() for file in folder.iterdir()}
+
+    board = usage.model_spend({"ytlm": folder}, "2026-10")
+
+    assert board["cost_usd"] == 0.25
+    assert board["tools"]["ytlm"]["total"]["calls"] == 1
+    assert board["tools"]["ytlm"]["ledger_found"] is True
+    assert board["problems"] == []
+    assert {file: file.read_bytes() for file in folder.iterdir()} == before
+
+
 def test_the_row_helpers_are_public_so_a_tool_can_group_lines_its_own_way():
     row = usage.empty_row()
     for line in (
