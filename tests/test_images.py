@@ -100,6 +100,21 @@ def test_text_to_image_goes_through_litellm_and_declines_input_images_there():
         images.generate_image("stability/sd", "draw", images=[PNG], key="k")
 
 
+@pytest.mark.parametrize("response", [{"data": []}, SimpleNamespace(data=[])])
+def test_an_empty_text_to_image_result_raises_an_image_error(response):
+    calls = []
+
+    def generation(**kwargs):
+        calls.append(kwargs)
+        return response
+
+    with pytest.raises(
+        images.ImageError, match="image model 'openai/dall-e-3' returned no image data"
+    ):
+        images.generate_image("openai/dall-e-3", "draw", key="test", image_generation=generation)
+    assert len(calls) == 1
+
+
 def test_the_ledger_line_is_a_count_with_no_invented_cost():
     line = images.usage_line("gemini/gemini-3.1-flash-lite-image", "slot-3")
     assert line["tokens_in"] == 0 and line["cost_usd"] is None and line["stage"] == "illustrations"
