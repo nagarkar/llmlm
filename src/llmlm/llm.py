@@ -1016,33 +1016,17 @@ class Client:
         requested_at = clock_mod.iso(self.clock())
         cache_path = self.cache_dir / f"{payload_hash}.json"
 
-        def reply_from(cached: dict, *, from_cache: bool, raw: RawReply | None = None) -> Reply:
-            text = cached["reply"] if raw is None else raw.text
-            try:
-                parsed = parse(text) if parse is not None else None
-            except ValueError as error:
-                raise BadReply(f"reply does not parse: {error}", 1, text) from error
-            source = cached if raw is None else raw
-            get = source.get if isinstance(source, dict) else lambda n, d=0: getattr(source, n, d)
-            return Reply(
-                parsed=parsed,
-                raw=text,
-                prompt=prompt,
-                model=model,
-                profile=profile.name,
-                payload_sha256=payload_hash,
-                requested_at=requested_at,
-                tokens_in=int(get("tokens_in", 0)),
-                tokens_out=int(get("tokens_out", 0)),
-                cost_usd=0.0 if from_cache else (raw.cost_usd if raw else None),
-                cached=from_cache,
-                cache_read=int(get("cache_read", 0)),
-                cache_write=int(get("cache_write", 0)),
-                finish_reason=str(get("finish_reason", "stop")),
-            )
-
         if cache_path.exists():
-            reply = reply_from(json.loads(cache_path.read_text(encoding="utf-8")), from_cache=True)
+            reply = self._messages_reply(
+                json.loads(cache_path.read_text(encoding="utf-8")),
+                prompt,
+                model,
+                profile,
+                payload_hash,
+                requested_at,
+                parse,
+                from_cache=True,
+            )
             self._ledger(stage, prompt, reply, tag)
             return reply
         key_env = vendor_key_env(model)
@@ -1096,7 +1080,17 @@ class Client:
                 cap_name,
             )
         try:
-            reply = reply_from({}, from_cache=False, raw=raw)
+            reply = self._messages_reply(
+                {},
+                prompt,
+                model,
+                profile,
+                payload_hash,
+                requested_at,
+                parse,
+                from_cache=False,
+                raw=raw,
+            )
         except BadReply:
             self._ledger_raw(stage, prompt, model, raw, tag, "bad_reply")
             raise
@@ -1122,6 +1116,44 @@ class Client:
         )
         self._ledger(stage, prompt, reply, tag)
         return reply
+
+    def _messages_reply(
+        self,
+        cached: dict,
+        prompt: Prompt,
+        model: str,
+        profile: ModelProfile,
+        payload_hash: str,
+        requested_at: str,
+        parse,
+        *,
+        from_cache: bool,
+        raw: RawReply | None = None,
+    ) -> Reply:
+        """Parse and construct a messages reply from a recording or a fresh transport result."""
+        text = cached["reply"] if raw is None else raw.text
+        try:
+            parsed = parse(text) if parse is not None else None
+        except ValueError as error:
+            raise BadReply(f"reply does not parse: {error}", 1, text) from error
+        source = cached if raw is None else raw
+        get = source.get if isinstance(source, dict) else lambda n, d=0: getattr(source, n, d)
+        return Reply(
+            parsed=parsed,
+            raw=text,
+            prompt=prompt,
+            model=model,
+            profile=profile.name,
+            payload_sha256=payload_hash,
+            requested_at=requested_at,
+            tokens_in=int(get("tokens_in", 0)),
+            tokens_out=int(get("tokens_out", 0)),
+            cost_usd=0.0 if from_cache else (raw.cost_usd if raw else None),
+            cached=from_cache,
+            cache_read=int(get("cache_read", 0)),
+            cache_write=int(get("cache_write", 0)),
+            finish_reason=str(get("finish_reason", "stop")),
+        )
 
     def estimate(
         self,

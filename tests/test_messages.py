@@ -106,6 +106,38 @@ def test_a_parse_function_turns_the_text_into_parsed_and_a_value_error_is_a_bad_
         broken.complete_messages("writing", _blocks(), tag="b", parse=json.loads)
 
 
+def test_cached_messages_preserve_reply_metadata_and_run_the_current_parser(tmp_path):
+    transport = Recorder('{"a": 1}', cache_read=1000, cache_write=500)
+    client = _client(tmp_path, transport)
+    fresh = client.complete_messages("writing", _blocks(), tag="first", parse=json.loads)
+    cached = client.complete_messages(
+        "writing", _blocks(), tag="again", parse=lambda text: json.loads(text)["a"]
+    )
+    assert fresh.parsed == {"a": 1} and cached.parsed == 1
+    assert fresh.cached is False and cached.cached is True
+    assert fresh.cost_usd > 0 and cached.cost_usd == 0.0
+    assert cached.raw == fresh.raw == '{"a": 1}'
+    assert cached.model == fresh.model == OPUS
+    assert cached.profile == fresh.profile == llm.model_profile(OPUS).name
+    assert cached.prompt == fresh.prompt
+    assert cached.payload_sha256 == fresh.payload_sha256
+    assert (cached.tokens_in, cached.tokens_out, cached.cache_read, cached.cache_write) == (
+        100,
+        20,
+        1000,
+        500,
+    )
+    assert cached.finish_reason == fresh.finish_reason == "stop"
+
+    def reject(text):
+        raise ValueError("rejected recording")
+
+    with pytest.raises(llm.BadReply, match="reply does not parse: rejected recording") as error:
+        client.complete_messages("writing", _blocks(), tag="rejected", parse=reject)
+    assert isinstance(error.value.__cause__, ValueError)
+    assert len(transport.sent) == 1
+
+
 def test_the_spend_cap_stops_a_messages_call_too(tmp_path):
     config = {"writing": {"model": OPUS}, "llm": {"max_usd_per_run": 0.0001}, "logs": {}}
     client = _client(tmp_path, Recorder(), config)
