@@ -141,3 +141,20 @@ def test_a_truncated_gemini_response_raises_an_image_error(timeout_first):
     assert isinstance(exc.value.__cause__, http.client.IncompleteRead)
     assert exc.value.__cause__.partial == b"{"
     assert len(calls) == (2 if timeout_first else 1)
+
+
+@pytest.mark.parametrize("timeout_first", [False, True])
+@pytest.mark.parametrize("body", [b"", b"<html>Service unavailable</html>"])
+def test_invalid_gemini_json_raises_an_image_error(timeout_first, body):
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        if timeout_first and len(calls) == 1:
+            raise TimeoutError("read timed out")
+        return io.BytesIO(body)
+
+    with pytest.raises(images.ImageError, match="Gemini image call failed:.*not valid JSON") as exc:
+        images.generate_image(images.DEFAULT_MODEL, "draw", key="test", urlopen=urlopen)
+    assert isinstance(exc.value.__cause__, json.JSONDecodeError)
+    assert len(calls) == (2 if timeout_first else 1)

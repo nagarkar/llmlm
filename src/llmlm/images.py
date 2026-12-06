@@ -191,6 +191,10 @@ def _gemini(model, prompt, images, key, timeout, urlopen) -> bytes:
         raise ImageError(f"Gemini image call failed: {error}") from error
     except http.client.IncompleteRead as error:
         raise ImageError("Gemini image call failed: incomplete response; re-render") from error
+    except json.JSONDecodeError as error:
+        raise ImageError(
+            "Gemini image call failed: response is not valid JSON; re-render"
+        ) from error
     for candidate in payload.get("candidates", []):
         for part in candidate.get("content", {}).get("parts", []):
             blob = part.get("inlineData") or part.get("inline_data")
