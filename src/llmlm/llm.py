@@ -821,37 +821,7 @@ class Client:
             # never attempted against the vendor.
             raise NotConfigured(f"{key_env} is not set; {stage} is off")
         self.check_spend_cap(stage, tag)
-        params: dict = {"_stage": stage}
-        if temperature is not None:
-            params["temperature"] = temperature
-        if profile.json_schema and prompt.output_schema and self.schema_loader is not None:
-            # The vendor constrains the reply to the declared schema; the strict parse below still
-            # checks it. Not part of the payload hash, so the cache is unaffected.
-            params["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": prompt.output_schema,
-                    "schema": self.schema_loader(prompt.output_schema),
-                    "strict": True,
-                },
-            }
-        elif profile.json_mode:
-            params["response_format"] = {"type": "json_object"}
-        max_tokens = (self.config.get(prompt.config_section) or {}).get("max_tokens")
-        if max_tokens:
-            # a vendor that needs a reply limit named (Anthropic) gets the section's; not part of
-            # the payload hash, so the cache is unaffected
-            params["max_tokens"] = int(max_tokens)
-        reasoning_effort = (self.config.get(prompt.config_section) or {}).get("reasoning_effort")
-        if reasoning_effort and profile.reasoning_effort:
-            # a reasoning model's effort (low, medium, high) comes from the section, like
-            # max_tokens: a tuning knob, not part of the payload hash
-            params["reasoning_effort"] = str(reasoning_effort)
-        timeout = (self.config.get(prompt.config_section) or {}).get("timeout_seconds")
-        if timeout and self.transport.name == "litellm":
-            # a stage whose replies are long (a whole conversation's line speakers) waits longer;
-            # not part of the payload hash, so the cache is unaffected
-            params["timeout"] = float(timeout)
+        params = self._completion_params(stage, prompt, profile, temperature)
         raw: RawReply | None = None
         attempts = 0
         last_error = ""
@@ -919,6 +889,43 @@ class Client:
         )
         self._ledger(stage, prompt, reply, tag)
         return reply
+
+    def _completion_params(
+        self, stage: str, prompt: Prompt, profile: ModelProfile, temperature: float | None
+    ) -> dict:
+        """Build transport parameters from the prompt's configuration and model profile."""
+        params: dict = {"_stage": stage}
+        if temperature is not None:
+            params["temperature"] = temperature
+        if profile.json_schema and prompt.output_schema and self.schema_loader is not None:
+            # The vendor constrains the reply to the declared schema; the strict parse below still
+            # checks it. Not part of the payload hash, so the cache is unaffected.
+            params["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": prompt.output_schema,
+                    "schema": self.schema_loader(prompt.output_schema),
+                    "strict": True,
+                },
+            }
+        elif profile.json_mode:
+            params["response_format"] = {"type": "json_object"}
+        max_tokens = (self.config.get(prompt.config_section) or {}).get("max_tokens")
+        if max_tokens:
+            # a vendor that needs a reply limit named (Anthropic) gets the section's; not part of
+            # the payload hash, so the cache is unaffected
+            params["max_tokens"] = int(max_tokens)
+        reasoning_effort = (self.config.get(prompt.config_section) or {}).get("reasoning_effort")
+        if reasoning_effort and profile.reasoning_effort:
+            # a reasoning model's effort (low, medium, high) comes from the section, like
+            # max_tokens: a tuning knob, not part of the payload hash
+            params["reasoning_effort"] = str(reasoning_effort)
+        timeout = (self.config.get(prompt.config_section) or {}).get("timeout_seconds")
+        if timeout and self.transport.name == "litellm":
+            # a stage whose replies are long (a whole conversation's line speakers) waits longer;
+            # not part of the payload hash, so the cache is unaffected
+            params["timeout"] = float(timeout)
+        return params
 
     def _messages_key(
         self,
