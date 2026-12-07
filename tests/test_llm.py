@@ -157,6 +157,56 @@ def test_a_cache_entry_stored_before_the_move_is_served_without_a_call(prompt, t
     assert caller.calls == 0
 
 
+@pytest.mark.parametrize("transport_name", ["recorder", "litellm"])
+def test_complete_builds_parameters_from_the_prompt_section(
+    prompt, tmp_path, monkeypatch, transport_name
+):
+    sent, loaded = [], []
+
+    class Recorder:
+        name = transport_name
+
+        def send(self, model, messages, params, *, tag):
+            sent.append(params.copy())
+            return llm.RawReply('{"greeting": "hello"}', 100, 20, 0.01)
+
+    def load_schema(name):
+        loaded.append(name)
+        return greeting_schema(name)
+
+    key_env = llm.vendor_key_env(GEMINI_3)
+    if key_env:
+        monkeypatch.setenv(key_env, "test-key")
+    config = {
+        "greeting": {"model": GEMINI_3, "max_tokens": "256", "timeout_seconds": "45"},
+        "logs": {},
+    }
+    caller = Client(
+        tmp_path / "root",
+        config,
+        transport=Recorder(),
+        validator=validate,
+        schema_loader=load_schema,
+        prices=prices(tmp_path),
+    )
+    caller.complete("greet", prompt, {"word": "hello"}, tag="first")
+    (params,) = sent
+    assert params["max_tokens"] == 256
+    assert params.get("timeout") == (45.0 if transport_name == "litellm" else None)
+    assert params["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "greeting_reply",
+            "schema": {"type": "object", "required": ["greeting"]},
+            "strict": True,
+        },
+    }
+    again = caller.complete("greet", prompt, {"word": "hello"}, tag="cached")
+    assert again.cached is True
+    assert len(sent) == 1
+    assert loaded == ["greeting_reply"]
+
+
 # ---- provenance, the ledger, the cache ------------------------------------------------------
 
 
