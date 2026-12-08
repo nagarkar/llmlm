@@ -976,6 +976,17 @@ class Client:
             stage, messages, model, temperature, max_tokens, reasoning_effort, thinking_budget
         )[4]
 
+    @staticmethod
+    def _messages_format_params(profile: ModelProfile, response_format: dict | None) -> dict:
+        """Build response-format parameters, applying the model's JSON schema fallback."""
+        params: dict = {}
+        if response_format:
+            if response_format.get("type") == "json_schema" and not profile.json_schema:
+                response_format = {"type": "json_object"} if profile.json_mode else None
+            if response_format:
+                params["response_format"] = response_format
+        return params
+
     def complete_messages(
         self,
         stage: str,
@@ -1074,11 +1085,7 @@ class Client:
                 params[name] = value
         if thinking_budget is not None:
             params["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
-        if response_format:
-            if response_format.get("type") == "json_schema" and not profile.json_schema:
-                response_format = {"type": "json_object"} if profile.json_mode else None
-            if response_format:
-                params["response_format"] = response_format
+        params.update(self._messages_format_params(profile, response_format))
         if api_base and reasoning_effort:
             # An OpenAI-compatible endpoint (a proxy, Ollama) decides for itself whether it takes
             # an effort; litellm's own model map does not know the model behind it and would
