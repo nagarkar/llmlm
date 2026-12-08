@@ -183,6 +183,24 @@ def test_an_endpoint_effort_is_passed_through_not_checked_against_litellms_map(t
     assert "allowed_openai_params" not in transport.sent[1][2]
 
 
+@pytest.mark.parametrize("response_format", [None, {}, {"type": "json_object"}])
+def test_messages_preserve_explicit_json_object_and_omit_empty_formats(tmp_path, response_format):
+    transport = Recorder()
+    client = _client(tmp_path, transport)
+    client.complete_messages("writing", _blocks(), tag="a", response_format=response_format)
+    params = transport.sent[0][2]
+    if response_format:
+        assert params["response_format"] == {"type": "json_object"}
+        assert response_format == {"type": "json_object"}
+    else:
+        assert "response_format" not in params
+    cached = client.complete_messages(
+        "writing", _blocks(), tag="b", response_format={"type": "json_schema"}
+    )
+    assert cached.cached is True
+    assert len(transport.sent) == 1
+
+
 def test_a_json_schema_goes_to_a_model_that_honours_it_and_steps_down_elsewhere(tmp_path):
     schema = {
         "type": "json_schema",
