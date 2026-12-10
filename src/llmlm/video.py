@@ -231,15 +231,16 @@ def performance(
     http: Http | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> bytes:
-    """The person in `image` performing `sound` (M4A, a voice): face, mouth and body move with
-    it, for as long as the sound lasts. Returns the MP4 bytes."""
+    """The person in `image` performing `sound` (WAV, a voice; OmniHuman takes only WAV or
+    MP3): face, mouth and body move with it, for as long as the sound lasts. Returns the MP4
+    bytes."""
     endpoint = _endpoint(model)
     _need_key(key)
     http = http or _urllib
     kind = "png" if image.startswith(b"\x89PNG") else "jpeg"
     name = "performer.png" if kind == "png" else "performer.jpg"
     performer = upload(image, f"image/{kind}", name, key=key, http=http)
-    voice = upload(sound, "audio/mp4", "voice.m4a", key=key, http=http)
+    voice = upload(sound, "audio/wav", "voice.wav", key=key, http=http)
     arguments = {"image_url": performer, "audio_url": voice}
     if prompt:
         arguments["prompt"] = prompt
