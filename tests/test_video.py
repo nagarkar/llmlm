@@ -124,6 +124,25 @@ def test_only_fal_models_are_known():
 
 
 @pytest.mark.parametrize(
+    "failure",
+    [video.urllib.error.URLError("connection refused"), TimeoutError("timed out")],
+)
+def test_video_connection_failures_raise_video_error(monkeypatch, failure):
+    calls = []
+
+    def fail_open(self, request, timeout):
+        calls.append(request.full_url)
+        raise failure
+
+    monkeypatch.setattr(video.urllib.request.OpenerDirector, "open", fail_open)
+    with pytest.raises(video.VideoError, match="fal.ai request failed") as caught:
+        video.image_to_video("fal/fal-ai/kling", "x", b"\x89PNG", seconds=5, key="k")
+    assert caught.value.__cause__ is failure
+    assert not isinstance(caught.value, video.VideoDeclined)
+    assert calls == [f"{video.FAL_UPLOAD}?storage_type=fal-cdn-v3"]
+
+
+@pytest.mark.parametrize(
     "url, handler, method",
     [
         ("file:///private/video.mp4", "FileHandler", "file_open"),
