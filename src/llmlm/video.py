@@ -69,6 +69,8 @@ def _urllib(method: str, url: str, headers: dict, body: bytes) -> tuple[int, byt
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
+    except (TimeoutError, urllib.error.URLError) as error:
+        raise VideoError(f"fal.ai request failed: {error}") from error
 
 
 def _endpoint(model: str) -> str:
