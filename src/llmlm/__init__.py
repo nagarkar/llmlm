@@ -15,6 +15,8 @@ verbs. Under them it calls this package:
   rule, its input-only cost and its ledger line.
 - `llmlm.images` (extra `llmlm[images]`): one rendered image per call, Gemini, OpenAI edits or
   litellm, with a count-only ledger line.
+- `llmlm.video`: one clip from an opening image, or one lip sync, per call on a fal.ai
+  endpoint (`fal/<endpoint id>`), with fal's own price and a ledger line that carries the cost.
 - `llmlm.cast`: one look for a character across many pictures: picked plates attached as
   references, candidate file names, the record stored inside each image, the model-and-size pin.
 - `llmlm.picker`: the page for choosing among candidate images, as HTML text, two static files
