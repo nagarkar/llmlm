@@ -53,10 +53,19 @@ class VideoDeclined(VideoError):
         self.reason = reason
 
 
+class _HttpOnlyHandler(urllib.request.BaseHandler):
+    """Check initial requests and redirects before any protocol handler runs."""
+
+    def default_open(self, request: urllib.request.Request) -> None:
+        if request.type not in ("http", "https"):
+            raise VideoError("fal.ai URLs must use HTTP or HTTPS")
+
+
 def _urllib(method: str, url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
     request = urllib.request.Request(url, data=body or None, headers=headers, method=method)
+    opener = urllib.request.build_opener(_HttpOnlyHandler())
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with opener.open(request, timeout=300) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
