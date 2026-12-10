@@ -102,14 +102,14 @@ def test_a_performance_uploads_the_picture_and_the_voice_and_sends_the_prompt():
         sleep=lambda s: None,
     )
     assert out == b"MP4DATA"
-    assert fal.uploaded == {"performer.jpg": b"\xff\xd8JPEG", "voice.m4a": b"AUDIO"}
+    assert fal.uploaded == {"performer.jpg": b"\xff\xd8JPEG", "voice.wav": b"AUDIO"}
     _, _, _, body = next(
         c for c in fal.calls if c[1] == video.FAL_QUEUE + "fal-ai/bytedance/omnihuman/v1.5"
     )
     sent = json.loads(body)
     assert sent == {
         "image_url": "https://cdn.example/performer.jpg",
-        "audio_url": "https://cdn.example/voice.m4a",
+        "audio_url": "https://cdn.example/voice.wav",
         "prompt": "he raps to the camera",
         "resolution": "1080p",
     }
