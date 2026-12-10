@@ -1,4 +1,5 @@
-"""Video: one clip from an opening image, or one lip sync, per call on a fal.ai endpoint.
+"""Video: one clip from an opening image, one lip sync, or one performance, per call on a
+fal.ai endpoint.
 
 A video model is named `fal/<endpoint id>`, for example
 `fal/fal-ai/kling-video/v3/pro/image-to-video` or `fal/veed/lipsync`. Each input file (the
@@ -19,6 +20,8 @@ Never imports: usage, estimate, prices, cast, picker. The key follows the model'
 Terms:
 - **clip**: one generated video, opening on a given image, of a whole number of seconds.
 - **lip sync**: a video whose speaker's mouth is redrawn to follow a given sound.
+- **performance**: a video made from one picture of a person and a voice, the person singing
+  or speaking it with face, mouth and body (for example `fal/fal-ai/bytedance/omnihuman/v1.5`).
 """
 
 from __future__ import annotations
@@ -214,6 +217,33 @@ def lipsync(
     face = upload(clip, "video/mp4", "face.mp4", key=key, http=http)
     voice = upload(sound, "audio/mp4", "voice.m4a", key=key, http=http)
     arguments = {"video_url": face, "audio_url": voice}
+    return _download(run(endpoint, arguments, key=key, http=http, sleep=sleep), http)
+
+
+def performance(
+    model: str,
+    image: bytes,
+    sound: bytes,
+    *,
+    prompt: str = "",
+    key: str,
+    resolution: str = "1080p",
+    http: Http | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bytes:
+    """The person in `image` performing `sound` (M4A, a voice): face, mouth and body move with
+    it, for as long as the sound lasts. Returns the MP4 bytes."""
+    endpoint = _endpoint(model)
+    _need_key(key)
+    http = http or _urllib
+    kind = "png" if image.startswith(b"\x89PNG") else "jpeg"
+    name = "performer.png" if kind == "png" else "performer.jpg"
+    performer = upload(image, f"image/{kind}", name, key=key, http=http)
+    voice = upload(sound, "audio/mp4", "voice.m4a", key=key, http=http)
+    arguments = {"image_url": performer, "audio_url": voice}
+    if prompt:
+        arguments["prompt"] = prompt
+    arguments["resolution"] = resolution
     return _download(run(endpoint, arguments, key=key, http=http, sleep=sleep), http)
 
 

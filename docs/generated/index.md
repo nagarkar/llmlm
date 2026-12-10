@@ -114,6 +114,6 @@ Never imports: llm, prices.
 
 `src/llmlm/video.py`
 
-Video: one clip from an opening image, or one lip sync, per call on a fal.ai endpoint.
+Video: one clip from an opening image, one lip sync, or one performance, per call on a fal.ai endpoint.
 
 Never imports: usage, estimate, prices, cast, picker. The key follows the model's vendor prefix
