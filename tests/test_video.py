@@ -90,6 +90,31 @@ def test_a_lip_sync_uploads_the_video_and_the_sound():
     assert fal.uploaded == {"face.mp4": b"VIDEO", "voice.m4a": b"AUDIO"}
 
 
+def test_a_performance_uploads_the_picture_and_the_voice_and_sends_the_prompt():
+    fal = FakeFal()
+    out = video.performance(
+        "fal/fal-ai/bytedance/omnihuman/v1.5",
+        b"\xff\xd8JPEG",
+        b"AUDIO",
+        prompt="he raps to the camera",
+        key="k",
+        http=fal,
+        sleep=lambda s: None,
+    )
+    assert out == b"MP4DATA"
+    assert fal.uploaded == {"performer.jpg": b"\xff\xd8JPEG", "voice.m4a": b"AUDIO"}
+    _, _, _, body = next(
+        c for c in fal.calls if c[1] == video.FAL_QUEUE + "fal-ai/bytedance/omnihuman/v1.5"
+    )
+    sent = json.loads(body)
+    assert sent == {
+        "image_url": "https://cdn.example/performer.jpg",
+        "audio_url": "https://cdn.example/voice.m4a",
+        "prompt": "he raps to the camera",
+        "resolution": "1080p",
+    }
+
+
 def test_a_safety_answer_is_a_decline_with_fals_reason():
     fal = FakeFal(error="Content flagged by the safety checker")
     with pytest.raises(video.VideoDeclined, match="safety checker"):

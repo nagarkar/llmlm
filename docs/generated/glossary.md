@@ -19,6 +19,7 @@
 - **off-model** (`llmlm.cast`): a render made on a model or size other than the pin's; marked in the image.
 - **override** (`llmlm.prices`): a hand-verified price row with its source page and date, for a model the map lacks or gets wrong.
 - **payload** (`llmlm.llm`): the rendered messages of one model call; its sha256 with the model and temperature is the cache key.
+- **performance** (`llmlm.video`): a video made from one picture of a person and a voice, the person singing or speaking it with face, mouth and body (for example `fal/fal-ai/bytedance/omnihuman/v1.5`).
 - **pick** (`llmlm.picker`): the file name of a candidate chosen for a choice; the picks of a choice are ordered.
 - **pick note** (`llmlm.picker`): the owner's free text on one choice, saying what is off.
 - **picking reply** (`llmlm.picker`): what Save posts: per choice, its picks in order and its pick note.
