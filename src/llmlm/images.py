@@ -26,6 +26,7 @@ import http.client
 import io
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
@@ -60,14 +61,14 @@ def generate_image(
 ) -> bytes:
     """One image for `prompt` on `model`. `images` are the inputs (the image to edit first, then
     reference plates, in the order the prompt names them). `size` is the vendor's size string, ''
-    for its default."""
+    for its default; for a gemini/* model, a shape such as '16:9' sets the aspect ratio."""
     images = list(images or [])
     urlopen = urlopen or urllib.request.urlopen  # looked up now, so a test can patch it
     key = key if key is not None else os.environ.get(llm.vendor_key_env(model), "")
     if model.startswith("gemini/"):
         if not key:
             raise ImageError("no API key for image generation: set GEMINI_API_KEY in .env")
-        return _gemini(model.split("/", 1)[1], prompt, images, key, timeout, urlopen)
+        return _gemini(model.split("/", 1)[1], prompt, images, key, timeout, urlopen, size)
     if images and model.startswith("openai/"):
         if not key:
             raise ImageError("no API key for image generation: set OPENAI_API_KEY in .env")
@@ -157,7 +158,7 @@ def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
     return base64.b64decode(b64)
 
 
-def _gemini(model, prompt, images, key, timeout, urlopen) -> bytes:
+def _gemini(model, prompt, images, key, timeout, urlopen, size="") -> bytes:
     parts: list[dict] = [{"text": prompt}]
     for blob in images:
         parts.append(
@@ -172,6 +173,8 @@ def _gemini(model, prompt, images, key, timeout, urlopen) -> bytes:
         "contents": [{"parts": parts}],
         "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
     }
+    if re.fullmatch(r"\d+:\d+", size or ""):  # a shape such as 16:9; Gemini picks the pixels
+        body["generationConfig"]["imageConfig"] = {"aspectRatio": size}
     request = urllib.request.Request(
         GEMINI_URL.format(model=model),
         data=json.dumps(body).encode(),

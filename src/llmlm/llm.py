@@ -476,6 +476,7 @@ VENDOR_KEY_ENV = {
     "groq": "GROQ_API_KEY",
     "xai": "XAI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "fal": "FAL_KEY",
 }
 
 

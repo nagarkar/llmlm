@@ -40,6 +40,22 @@ def test_gemini_takes_the_prompt_and_the_input_images_in_order():
     assert [part["inline_data"]["mime_type"] for part in parts[1:]] == ["image/png", "image/jpeg"]
 
 
+def test_a_gemini_shape_sets_the_aspect_ratio_and_a_pixel_size_is_left_to_gemini():
+    seen = []
+
+    def urlopen(request, timeout):
+        seen.append(json.loads(request.data))
+        return _gemini_reply()
+
+    for size in ("16:9", "1024x1024", ""):
+        images.generate_image(
+            "gemini/gemini-3.1-flash-lite-image", "draw", size=size, key="k", urlopen=urlopen
+        )
+    configs = [body["generationConfig"] for body in seen]
+    assert configs[0]["imageConfig"] == {"aspectRatio": "16:9"}
+    assert "imageConfig" not in configs[1] and "imageConfig" not in configs[2]
+
+
 def test_a_gemini_timeout_is_tried_once_more_and_a_refusal_is_named():
     calls = []
 

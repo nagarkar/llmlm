@@ -5,12 +5,14 @@
 - **candidate** (`llmlm.cast`): one rendered image file of a request; a request's candidates are numbered on from 01 and the number never resets.
 - **character** (`llmlm.cast`): a figure or a stage that must look the same in every picture; a slug and, once picked, a plate.
 - **choice** (`llmlm.picker`): one thing the owner picks for (a character's plate, a scene's stills): an id, a title, its candidates, its picks and its pick note. It takes one pick, or several in order.
+- **clip** (`llmlm.video`): one generated video, opening on a given image, of a whole number of seconds.
 - **consumer-test gate** (`llmlm`): every tool's test suite run against the llmlm working tree before a push, by the pre-push hook.
 - **estimate** (`llmlm.estimate`): calls, cached calls, tokens in and out, and the cost at the configured model, for a run that has not happened.
 - **held back** (`llmlm.picker`): a choice the host cannot fill yet, with the sentence saying why.
 - **host** (`llmlm.picker`): the app that serves the picking page on its own server and records the picks (musiclm, authorlm).
 - **Jev** (`llmlm.typesafe`): TypeSafe's System One model, named by the alias `jev-latest` to follow its newest release.
 - **ledger** (`llmlm.ledger`): one of four JSONL logs: `trace.jsonl`, `usage.jsonl`, `calls.jsonl`, `db-perf.jsonl`.
+- **lip sync** (`llmlm.video`): a video whose speaker's mouth is redrawn to follow a given sound.
 - **look text** (`llmlm.cast`): the rendering rules sent after the description; the caller writes it and its hash is the `stylehash` part of a candidate name.
 - **mark** (`llmlm.picker`): a short phrase the host puts on a candidate ("from an earlier brief").
 - **model spend** (`llmlm.usage`): the dollars, calls, cached calls and tokens in a tool's `usage.jsonl`.

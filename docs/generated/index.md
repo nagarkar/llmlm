@@ -109,3 +109,11 @@ Never imports: usage, estimate. Needs the `typesafe` extra (`httpx`), imported a
 Usage: the board of model spend, built from the ledgers and numbers only.
 
 Never imports: llm, prices.
+
+## `llmlm.video`
+
+`src/llmlm/video.py`
+
+Video: one clip from an opening image, or one lip sync, per call on a fal.ai endpoint.
+
+Never imports: usage, estimate, prices, cast, picker. The key follows the model's vendor prefix
