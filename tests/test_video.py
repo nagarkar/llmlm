@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+from urllib.response import addinfourl
 
 import pytest
 
@@ -119,3 +121,63 @@ def test_the_price_comes_from_fal_and_the_ledger_line_carries_the_cost():
 def test_only_fal_models_are_known():
     with pytest.raises(video.VideoError, match="fal/"):
         video.image_to_video("google/veo", "x", b"", seconds=5, key="k", http=FakeFal())
+
+
+@pytest.mark.parametrize(
+    "url, handler, method",
+    [
+        ("file:///private/video.mp4", "FileHandler", "file_open"),
+        ("data:video/mp4;base64,TVA0", "DataHandler", "data_open"),
+        ("ftp://example.test/video.mp4", "FTPHandler", "ftp_open"),
+        ("custom://example.test/video.mp4", "UnknownHandler", "unknown_open"),
+    ],
+)
+def test_video_transport_rejects_other_protocols_before_opening(monkeypatch, url, handler, method):
+    def unexpected_open(*args):
+        pytest.fail("unsupported protocol handler was reached")
+
+    monkeypatch.setattr(getattr(video.urllib.request, handler), method, unexpected_open)
+    with pytest.raises(video.VideoError, match="HTTP or HTTPS"):
+        video._urllib("GET", url, {}, b"")
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_video_transport_preserves_http_requests(monkeypatch, scheme):
+    url = f"{scheme}://example.test/video.mp4"
+
+    def open_request(self, request):
+        assert request.full_url == url
+        assert request.get_method() == "PUT"
+        assert request.data == b"upload"
+        assert request.get_header("Content-type") == "video/mp4"
+        assert request.timeout == 300
+        response = addinfourl(io.BytesIO(b"MP4DATA"), {}, url, 200)
+        response.msg = "OK"
+        return response
+
+    handler = "HTTPSHandler" if scheme == "https" else "HTTPHandler"
+    monkeypatch.setattr(getattr(video.urllib.request, handler), f"{scheme}_open", open_request)
+    assert video._urllib("PUT", url, {"Content-Type": "video/mp4"}, b"upload") == (
+        200,
+        b"MP4DATA",
+    )
+
+
+def test_video_transport_rejects_a_redirect_to_ftp(monkeypatch):
+    def redirect(self, request):
+        response = addinfourl(
+            io.BytesIO(b""),
+            {"location": "ftp://example.test/video.mp4"},
+            request.full_url,
+            302,
+        )
+        response.msg = "Found"
+        return response
+
+    def unexpected_ftp(*args):
+        pytest.fail("redirect reached the FTP handler")
+
+    monkeypatch.setattr(video.urllib.request.HTTPHandler, "http_open", redirect)
+    monkeypatch.setattr(video.urllib.request.FTPHandler, "ftp_open", unexpected_ftp)
+    with pytest.raises(video.VideoError, match="HTTP or HTTPS"):
+        video._urllib("GET", "http://example.test/start", {}, b"")
