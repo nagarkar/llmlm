@@ -4,6 +4,7 @@ import base64
 import http.client
 import io
 import json
+import sys
 import urllib.error
 from types import SimpleNamespace
 
@@ -80,8 +81,10 @@ def test_an_http_error_is_a_sentence_with_its_code_and_no_key_is_named():
         images.generate_image("gemini/x", "draw", key="")
 
 
-def test_openai_with_input_images_uses_the_edits_endpoint():
+@pytest.mark.parametrize("inject_client", [False, True])
+def test_openai_with_input_images_uses_the_edits_endpoint(monkeypatch, inject_client):
     sent = {}
+    constructed = []
 
     class Images:
         def edit(self, **kwargs):
@@ -89,16 +92,27 @@ def test_openai_with_input_images_uses_the_edits_endpoint():
             return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(PNG).decode())])
 
     client = SimpleNamespace(images=Images())
+
+    def make_client(**kwargs):
+        constructed.append(kwargs)
+        return client
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=make_client))
     out = images.generate_image(
         "openai/gpt-image-1",
         "edit",
         images=[PNG, JPG],
         size="1024x1024",
         key="k",
-        openai_client=client,
+        timeout=37,
+        openai_client=client if inject_client else None,
     )
     assert out == PNG and sent["model"] == "gpt-image-1" and len(sent["image"]) == 2
     assert sent["size"] == "1024x1024"
+    assert sent["prompt"] == "edit" and sent["n"] == 1
+    assert [handle.name for handle in sent["image"]] == ["image-1.png", "image-2.jpg"]
+    assert [handle.getvalue() for handle in sent["image"]] == [PNG, JPG]
+    assert constructed == ([] if inject_client else [{"api_key": "k", "timeout": 37}])
 
 
 def test_text_to_image_goes_through_litellm_and_declines_input_images_there():

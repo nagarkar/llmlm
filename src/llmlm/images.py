@@ -29,6 +29,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 from . import llm
 
@@ -73,7 +74,10 @@ def generate_image(
         if not key:
             raise ImageError("no API key for image generation: set OPENAI_API_KEY in .env")
         return _openai_edit(
-            model.split("/", 1)[1], prompt, images, size, key, timeout, openai_client
+            _EditRequest(model=model.split("/", 1)[1], prompt=prompt, images=images, size=size),
+            key,
+            timeout,
+            openai_client,
         )
     if images:
         raise ImageError(
@@ -121,10 +125,20 @@ def _text_to_image(model, prompt, size, timeout, image_generation) -> bytes:
     return base64.b64decode(b64)
 
 
-def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
+@dataclass(frozen=True)
+class _EditRequest:
+    """Content and output size for one OpenAI image edit."""
+
+    model: str
+    prompt: str
+    images: list[bytes]
+    size: str
+
+
+def _openai_edit(request: _EditRequest, key, timeout, client) -> bytes:
     """The images EDITS endpoint: the inputs plus the prompt, one image back."""
     files = []
-    for number, blob in enumerate(images, 1):
+    for number, blob in enumerate(request.images, 1):
         handle = io.BytesIO(blob)
         handle.name = (
             f"image-{number}.png" if image_mime(blob) == "image/png" else f"image-{number}.jpg"
@@ -141,20 +155,20 @@ def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
         client = OpenAI(api_key=key, timeout=timeout)
     try:
         response = client.images.edit(
-            model=model,
+            model=request.model,
             image=files if len(files) > 1 else files[0],
-            prompt=prompt,
+            prompt=request.prompt,
             n=1,
-            **({"size": size} if size else {}),
+            **({"size": request.size} if request.size else {}),
         )
     except Exception as error:  # noqa: BLE001
         raise ImageError(
-            f"image model 'openai/{model}' failed: {str(error).strip()[:300]}"
+            f"image model 'openai/{request.model}' failed: {str(error).strip()[:300]}"
         ) from error
     data = response.data[0] if response.data else None
     b64 = getattr(data, "b64_json", None) if data is not None else None
     if not b64:
-        raise ImageError(f"image model 'openai/{model}' returned no image data")
+        raise ImageError(f"image model 'openai/{request.model}' returned no image data")
     return base64.b64decode(b64)
 
 
