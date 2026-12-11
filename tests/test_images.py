@@ -28,16 +28,30 @@ def test_gemini_takes_the_prompt_and_the_input_images_in_order():
     seen = []
 
     def urlopen(request, timeout):
+        assert request.full_url == (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-3.1-flash-lite-image:generateContent"
+        )
+        assert request.get_method() == "POST"
+        assert request.get_header("Content-type") == "application/json"
+        assert request.get_header("X-goog-api-key") == "k"
+        assert timeout == 37
         seen.append(json.loads(request.data))
         return _gemini_reply()
 
     out = images.generate_image(
-        "gemini/gemini-3.1-flash-lite-image", "draw", images=[PNG, JPG], key="k", urlopen=urlopen
+        "gemini/gemini-3.1-flash-lite-image",
+        "draw",
+        images=[PNG, JPG],
+        key="k",
+        urlopen=urlopen,
+        timeout=37,
     )
     assert out == PNG
     parts = seen[0]["contents"][0]["parts"]
     assert parts[0] == {"text": "draw"}
     assert [part["inline_data"]["mime_type"] for part in parts[1:]] == ["image/png", "image/jpeg"]
+    assert [base64.b64decode(part["inline_data"]["data"]) for part in parts[1:]] == [PNG, JPG]
 
 
 def test_a_gemini_shape_sets_the_aspect_ratio_and_a_pixel_size_is_left_to_gemini():
