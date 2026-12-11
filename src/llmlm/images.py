@@ -68,7 +68,9 @@ def generate_image(
     if model.startswith("gemini/"):
         if not key:
             raise ImageError("no API key for image generation: set GEMINI_API_KEY in .env")
-        return _gemini(model.split("/", 1)[1], prompt, images, key, timeout, urlopen, size)
+        return _gemini(
+            _gemini_request(model.split("/", 1)[1], prompt, images, key, size), timeout, urlopen
+        )
     if images and model.startswith("openai/"):
         if not key:
             raise ImageError("no API key for image generation: set OPENAI_API_KEY in .env")
@@ -158,7 +160,7 @@ def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
     return base64.b64decode(b64)
 
 
-def _gemini(model, prompt, images, key, timeout, urlopen, size="") -> bytes:
+def _gemini_request(model, prompt, images, key, size="") -> urllib.request.Request:
     parts: list[dict] = [{"text": prompt}]
     for blob in images:
         parts.append(
@@ -175,11 +177,14 @@ def _gemini(model, prompt, images, key, timeout, urlopen, size="") -> bytes:
     }
     if re.fullmatch(r"\d+:\d+", size or ""):  # a shape such as 16:9; Gemini picks the pixels
         body["generationConfig"]["imageConfig"] = {"aspectRatio": size}
-    request = urllib.request.Request(
+    return urllib.request.Request(
         GEMINI_URL.format(model=model),
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": key},
     )
+
+
+def _gemini(request, timeout, urlopen) -> bytes:
     try:
         try:
             with urlopen(request, timeout=timeout) as response:
