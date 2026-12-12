@@ -505,6 +505,11 @@ def price_usd(
 
 @dataclass(frozen=True, slots=True)
 class Reply:
+    """A model-call result retaining raw text, parsed content and details tracing its request.
+
+    `parsed` is None when `Client.complete_messages` is called without a parser.
+    """
+
     parsed: Any
     raw: str
     prompt: Prompt
