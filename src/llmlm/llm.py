@@ -608,6 +608,18 @@ def parse_json_object(text: str) -> Any:
     return parsed
 
 
+def _unsettled_today(path: Path, today: str) -> float:
+    """The most today's calls with no known cost can have cost: those that got no reply, and
+    those whose run died before saying how they ended."""
+    most: dict[str, float] = {}
+    for entry in ledger_read(path, with_rotated=True):
+        if entry["event"] == "sent" and str(entry.get("at", "")).startswith(today):
+            most[entry["call"]] = float(entry.get("max_usd") or 0.0)
+        elif entry["event"] == "done" and entry.get("outcome") != "no_reply":
+            most.pop(entry["call"], None)
+    return sum(most.values())
+
+
 class Client:
     def __init__(
         self,
@@ -661,20 +673,10 @@ class Client:
                     and not entry.get("cached")
                 ):
                     total += float(entry.get("cost_usd") or 0.0)
-            self._spent_before_today = total + self._unsettled_today(today)
+            self._spent_before_today = total + _unsettled_today(
+                self.root / LOGS_DIR / "calls.jsonl", today
+            )
         return self._spent_before_today + self.spent_usd
-
-    def _unsettled_today(self, today: str) -> float:
-        """The most today's calls with no known cost can have cost: those that got no reply, and
-        those whose run died before saying how they ended."""
-        path = self.root / LOGS_DIR / "calls.jsonl"
-        most: dict[str, float] = {}
-        for entry in ledger_read(path, with_rotated=True):
-            if entry["event"] == "sent" and str(entry.get("at", "")).startswith(today):
-                most[entry["call"]] = float(entry.get("max_usd") or 0.0)
-            elif entry["event"] == "done" and entry.get("outcome") != "no_reply":
-                most.pop(entry["call"], None)
-        return sum(most.values())
 
     def check_spend_cap(self, stage: str, tag: str) -> None:
         """Raise SpendCapReached, naming the cap, before a billed call that a

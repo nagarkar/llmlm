@@ -5,7 +5,7 @@ or a stub transport answers; no test calls a model or the network."""
 
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -91,6 +91,39 @@ def usage_lines(tmp_path):
 
 def invocation_logs(tmp_path):
     return sorted((tmp_path / "root" / "logs" / "runs").glob("*.log"))
+
+
+@pytest.mark.parametrize(
+    "outcome", [None, "no_reply", "replied", "truncated", "refused", "not_sent"]
+)
+def test_spent_today_combines_usage_and_unsettled_calls_once(tmp_path, monkeypatch, outcome):
+    caller = client(tmp_path, clock=lambda: datetime(2026, 12, 1, tzinfo=UTC))
+    calls = [
+        {"event": "sent", "call": "old", "at": "2026-11-30T12:00:00Z", "max_usd": 99},
+        {"event": "sent", "call": "today", "at": "2026-12-01T12:00:00Z", "max_usd": 0.5},
+    ]
+    if outcome is not None:
+        calls.append({"event": "done", "call": "today", "outcome": outcome})
+    records = {
+        "usage.jsonl": [
+            {"at": "2026-12-01T12:00:00Z", "kind": "api", "cached": False, "cost_usd": 0.25}
+        ],
+        "calls.jsonl": calls,
+    }
+    reads = []
+
+    def read(path, *, with_rotated):
+        assert path.parent == tmp_path / "root" / "logs"
+        assert with_rotated is True
+        reads.append(path.name)
+        return records[path.name]
+
+    monkeypatch.setattr(llm, "ledger_read", read)
+    expected = 0.25 + (0.5 if outcome in (None, "no_reply") else 0.0)
+    assert caller.spent_today() == expected
+    caller.spent_usd = 0.125
+    assert caller.spent_today() == expected + 0.125
+    assert reads == ["usage.jsonl", "calls.jsonl"]
 
 
 # ---- the cache key ---------------------------------------------------------------------------
