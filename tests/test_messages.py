@@ -147,6 +147,35 @@ def test_the_transport_nets_cache_tokens_out_of_the_prompt_count_and_names_a_ref
         refusing.send(OPUS, [], {}, tag="t")
 
 
+@pytest.mark.parametrize("cost", [None, 0.0, 0.01])
+def test_refused_messages_preserve_reply_accounting(tmp_path, monkeypatch, cost):
+    monkeypatch.setenv(llm.vendor_key_env(OPUS), "test-key")
+    transport = llm.LiteLLMTransport(
+        completion=lambda **kw: _response(
+            "content_filter", prompt=1600, completion=20, cached=1000, created=500
+        ),
+        cost=lambda response: cost,
+    )
+    client = _client(tmp_path, transport)
+    with pytest.raises(llm.Refused) as caught:
+        client.complete_messages("writing", _blocks(), tag="refused-beat")
+    expected = (
+        round(100 * 5e-6 + 20 * 2.5e-5 + 1000 * 5e-7 + 500 * 6.25e-6, 6) if cost is None else cost
+    )
+    raw = caught.value.raw
+    assert raw is not None
+    assert (raw.tokens_in, raw.tokens_out, raw.cache_read, raw.cache_write) == (100, 20, 1000, 500)
+    assert raw.cost_usd == expected
+    assert client.calls == 1
+    assert client.spent_usd == expected
+    lines = (tmp_path / "root/logs/usage.jsonl").read_text().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert line["outcome"] == "refused"
+    assert line["cost_usd"] == expected
+    assert line["cache_read"] == 1000 and line["cache_write"] == 500
+
+
 def test_the_new_profile_rows_say_what_authorlm_verified():
     assert llm.model_profile(OPUS).prompt_cache == "anthropic"
     assert llm.model_profile(OPUS).temperature == llm.VENDOR_DEFAULT_ONLY

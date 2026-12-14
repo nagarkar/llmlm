@@ -1281,19 +1281,7 @@ class Client:
             outcome = "truncated" if isinstance(error, TruncatedReply) else "refused"
             done(outcome)
             if error.raw is not None:
-                rejected = error.raw
-                if rejected.cost_usd is None:
-                    priced = self.prices.price_usd(
-                        model,
-                        rejected.tokens_in,
-                        rejected.tokens_out,
-                        rejected.cache_read,
-                        rejected.cache_write,
-                    )
-                    rejected = replace(rejected, cost_usd=priced)
-                    error.raw = rejected
-                self.calls += 1
-                self.spent_usd += rejected.cost_usd or 0.0
+                rejected = self._account_rejected_reply(model, error)
                 self._ledger_raw(stage, prompt, model, rejected, tag, outcome)
                 self.log_block(
                     stage,
@@ -1312,6 +1300,23 @@ class Client:
             raise
         done("replied")
         return raw
+
+    def _account_rejected_reply(self, model: str, error: TruncatedReply | Refused) -> RawReply:
+        """Price and count a rejected reply already attached to the exception."""
+        rejected = error.raw
+        if rejected.cost_usd is None:
+            priced = self.prices.price_usd(
+                model,
+                rejected.tokens_in,
+                rejected.tokens_out,
+                rejected.cache_read,
+                rejected.cache_write,
+            )
+            rejected = replace(rejected, cost_usd=priced)
+            error.raw = rejected
+        self.calls += 1
+        self.spent_usd += rejected.cost_usd or 0.0
+        return rejected
 
     def _ledger_raw(
         self, stage: str, prompt: Prompt, model: str, raw: RawReply, tag: str, outcome: str
