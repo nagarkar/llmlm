@@ -370,7 +370,7 @@ class LiteLLMTransport:
         self._cost = cost
         self._sleep = sleep
 
-    def send(self, model: str, messages: list[dict], params: dict, *, tag: str) -> RawReply:
+    def _backend_functions(self):
         completion, cost_of = self._completion, self._cost
         if completion is None or cost_of is None:
             import litellm
@@ -380,6 +380,10 @@ class LiteLLMTransport:
             cost_of = cost_of or (
                 lambda response: litellm.completion_cost(completion_response=response)
             )
+        return completion, cost_of
+
+    def send(self, model: str, messages: list[dict], params: dict, *, tag: str) -> RawReply:
+        completion, cost_of = self._backend_functions()
         params = {"timeout": REQUEST_TIMEOUT_S, **params}
         headers = custom_headers(model)
         if headers:

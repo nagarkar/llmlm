@@ -2,6 +2,7 @@
 `cache_control` breakpoints, through the same cache, price, caps and ledger as `complete`."""
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -131,6 +132,27 @@ def _response(finish, content="text", prompt=10, completion=2, cached=0, created
             ),
         ),
     )
+
+
+@pytest.mark.parametrize("inject_completion", [False, True])
+@pytest.mark.parametrize("inject_cost", [False, True])
+def test_transport_resolves_missing_backend_functions(monkeypatch, inject_completion, inject_cost):
+    backend = SimpleNamespace(
+        completion=lambda **kw: _response("stop", content="default"),
+        completion_cost=lambda completion_response: 0.5,
+        suppress_debug_info=False,
+    )
+    monkeypatch.setitem(sys.modules, "litellm", backend)
+    transport = llm.LiteLLMTransport(
+        completion=(lambda **kw: _response("stop", content="injected"))
+        if inject_completion
+        else None,
+        cost=(lambda response: 0.25) if inject_cost else None,
+    )
+    raw = transport.send(OPUS, [], {}, tag="t")
+    assert raw.text == ("injected" if inject_completion else "default")
+    assert raw.cost_usd == (0.25 if inject_cost else 0.5)
+    assert backend.suppress_debug_info is (not (inject_completion and inject_cost))
 
 
 def test_the_transport_nets_cache_tokens_out_of_the_prompt_count_and_names_a_refusal():
