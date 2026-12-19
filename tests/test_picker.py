@@ -118,6 +118,37 @@ GOOD = (
     ("cave", [], ""),
 )
 
+
+@pytest.mark.parametrize(
+    "body, problem",
+    [
+        (b"\xff", "The reply is not JSON."),
+        ("{", "The reply is not JSON."),
+        ("[]", "The reply is not a JSON object with a 'choices' list."),
+        ('{"choices": {}}', "The reply is not a JSON object with a 'choices' list."),
+        (
+            "é" * (picker.MAX_REPLY_BYTES // 2 + 1),
+            f"The reply is larger than {picker.MAX_REPLY_BYTES} bytes.",
+        ),
+    ],
+)
+def test_reply_decoding_failures_precede_page_validation(body, problem):
+    reply = picker.read_reply(body, _page())
+    assert reply.problems == (problem,)
+    assert reply.picked == ()
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+def test_reply_decoding_preserves_selections_and_token(as_text):
+    body = _reply(*GOOD, token="save-7")
+    reply = picker.read_reply(body.decode() if as_text else body, _page())
+    assert reply.problems == ()
+    assert reply.token == "save-7"
+    assert [(picked.id, picked.picks, picked.note) for picked in reply.picked] == [
+        (name, tuple(files), note) for name, files, note in GOOD
+    ]
+
+
 # ---- the page -------------------------------------------------------------------------------
 
 

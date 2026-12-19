@@ -355,10 +355,7 @@ def render(page: Page) -> str:
     )
 
 
-def read_reply(body: bytes | str, page: Page) -> Reply:
-    """The posted picking reply as plain data, checked against the page it was offered on (the
-    host rebuilds the same `Page` it rendered). Every problem is a sentence in `problems`; a
-    reply with any problem carries no picks."""
+def _decode_reply(body: bytes | str) -> dict | Reply:
     raw = body.encode() if isinstance(body, str) else body
     if len(raw) > MAX_REPLY_BYTES:
         return Reply(problems=(f"The reply is larger than {MAX_REPLY_BYTES} bytes.",))
@@ -368,6 +365,16 @@ def read_reply(body: bytes | str, page: Page) -> Reply:
         return Reply(problems=("The reply is not JSON.",))
     if not isinstance(data, dict) or not isinstance(data.get("choices"), list):
         return Reply(problems=("The reply is not a JSON object with a 'choices' list.",))
+    return data
+
+
+def read_reply(body: bytes | str, page: Page) -> Reply:
+    """The posted picking reply as plain data, checked against the page it was offered on (the
+    host rebuilds the same `Page` it rendered). Every problem is a sentence in `problems`; a
+    reply with any problem carries no picks."""
+    data = _decode_reply(body)
+    if isinstance(data, Reply):
+        return data
     problems: list[str] = []
     token = data.get("token", "")
     if not isinstance(token, str):
