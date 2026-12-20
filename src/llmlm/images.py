@@ -44,7 +44,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -181,10 +180,10 @@ def codex_bin() -> str:
     if named:
         if not os.access(named, os.X_OK):
             raise ImageError(f"{CODEX_BIN_ENV} names {named}, which is not an executable file")
-        return named
+        return os.path.abspath(named)  # absolute: the render runs in a scratch folder
     found = shutil.which("codex")
     if found:
-        return found
+        return os.path.abspath(found)
     if os.access(CODEX_APP_BIN, os.X_OK):
         return CODEX_APP_BIN
     raise ImageError(
@@ -218,21 +217,34 @@ def _codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
+def _codex_env() -> dict:
+    """The environment for Codex without the API keys it would bill instead of the plan
+    (`CODEX_API_KEY` overrides a ChatGPT sign-in)."""
+    return {k: v for k, v in os.environ.items() if k not in ("CODEX_API_KEY", "OPENAI_API_KEY")}
+
+
 def _codex(prompt, images, size, timeout) -> bytes:
     binary = codex_bin()
+    env = _codex_env()
     try:
         status = subprocess.run(
-            [binary, "login", "status"], capture_output=True, text=True, timeout=60
+            [binary, "login", "status"], capture_output=True, text=True, timeout=60, env=env
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ImageError(f"the Codex CLI at {binary} did not run: {error}") from error
-    if status.returncode != 0 or "not logged in" in (status.stdout + status.stderr).lower():
+    said = (status.stdout + status.stderr).strip()
+    if status.returncode != 0 or "not logged in" in said.lower():
         raise ImageError("Codex is not signed in: run `codex login` with the ChatGPT account")
-    generated = _codex_home() / "generated_images"
-    started = time.time() - 1
+    if "chatgpt" not in said.lower():
+        # An API-key login bills a meter, and its ledger line would wrongly read 0.0.
+        raise ImageError(
+            f"Codex is not signed in with ChatGPT ({said[:120]}): run `codex login` with the "
+            "ChatGPT account, so renders go on the subscription"
+        )
     with tempfile.TemporaryDirectory(prefix="llmlm-codex-") as folder:
         work = Path(folder)
-        command = [binary, "exec", "--skip-git-repo-check", "--sandbox", "workspace-write"]
+        command = [binary, "exec", "--json", "--skip-git-repo-check", "--sandbox",
+                   "workspace-write"]  # fmt: skip
         for number, blob in enumerate(images, 1):
             name = f"ref{number}.png" if image_mime(blob) == "image/png" else f"ref{number}.jpg"
             (work / name).write_bytes(blob)
@@ -243,6 +255,7 @@ def _codex(prompt, images, size, timeout) -> bytes:
                 command,
                 input=_codex_prompt(prompt, len(images), size),
                 cwd=work,
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -253,27 +266,52 @@ def _codex(prompt, images, size, timeout) -> bytes:
             ) from error
         except OSError as error:
             raise ImageError(f"the Codex CLI at {binary} did not run: {error}") from error
+        thread, problem = _codex_events(done.stdout or "")
+        if done.returncode != 0:
+            detail = problem or " ".join((done.stderr or "").split())[-300:]
+            raise ImageError(f"Codex image render failed (exit {done.returncode}): {detail}")
         out = work / CODEX_OUT
         if out.is_file() and out.stat().st_size:
             return out.read_bytes()
-        newest = _newest_image(generated, started)
+        # Codex keeps the original under generated_images/<thread id>/: this run's folder only.
+        newest = _newest_image(_codex_home() / "generated_images" / thread) if thread else None
         if newest is not None:
             return newest.read_bytes()
-        detail = " ".join((done.stderr or done.stdout or "").split())[-300:]
-        if done.returncode != 0:
-            raise ImageError(f"Codex image render failed (exit {done.returncode}): {detail}")
+        detail = problem or " ".join((done.stderr or "").split())[-300:]
         raise ImageError(f"Codex finished without producing an image: {detail}")
 
 
-def _newest_image(folder: Path, since: float) -> Path | None:
+def _codex_events(stdout: str) -> tuple[str, str]:
+    """The thread id of a `codex exec --json` run and its last error message, '' when none."""
+    thread = problem = ""
+    for raw in stdout.splitlines():
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "thread.started":
+            thread = str(event.get("thread_id") or "")
+        error = event.get("error") if event.get("type") == "turn.failed" else event
+        if isinstance(error, dict) and error.get("type") in ("error", "turn.failed", None):
+            message = error.get("message")
+            if isinstance(message, str) and message:
+                problem = message[:300]
+    if not re.fullmatch(r"[0-9A-Za-z-]+", thread):
+        thread = ""  # a folder name, never a path
+    return thread, problem
+
+
+def _newest_image(folder: Path) -> Path | None:
     if not folder.is_dir():
         return None
     fresh = [
         path
-        for path in folder.rglob("*")
+        for path in folder.iterdir()
         if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
         and path.is_file()
-        and path.stat().st_mtime >= since
+        and path.stat().st_size
     ]
     return max(fresh, key=lambda path: path.stat().st_mtime, default=None)
 
