@@ -346,6 +346,14 @@ def render(page: Page) -> str:
         f'<main id="picker" data-post-url="{_e(page.post_url)}"'
         f' data-post-headers="{_e(headers)}" data-token="{_e(page.token)}">\n'
         f"<h1>{_e(page.title)}</h1>\n"
+        # Shown by the script, which does the filtering: without it every choice stays in view.
+        '<div id="filter" class="filter" hidden><span class="filter-label">Show</span>'
+        '<button type="button" class="button" data-show="all" aria-pressed="true">All</button>'
+        '<button type="button" class="button" data-show="unpicked" aria-pressed="false">'
+        "Not picked yet</button>"
+        '<p id="filter-count" class="filter-count" aria-live="polite"></p></div>\n'
+        '<p id="filter-empty" class="empty" hidden>Nothing is waiting for a pick. '
+        "Tap All to see every choice.</p>\n"
         "<noscript><p>Picking needs the page's script; without it this page only shows the "
         "current picks.</p></noscript>\n"
         f"{choices}\n"

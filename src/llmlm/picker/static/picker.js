@@ -14,6 +14,7 @@
       .sort(function (a, b) { return Number(a.dataset.order) - Number(b.dataset.order); })
       .map(function (card) { return card.dataset.file; });
     return {
+      section: section,
       id: section.dataset.choiceId,
       several: section.dataset.several === "true",
       cards: cards,
@@ -67,10 +68,59 @@
     else if (choice.several) choice.picks.push(file);
     else choice.picks = [file];
     draw(choice);
+    count();
     refresh();
   }
   function find(card) {
     return choices.find(function (choice) { return choice.cards.indexOf(card) >= 0; });
+  }
+
+  // The filter: "Not picked yet" hides every choice that already has a pick, and every choice
+  // with no candidate to pick. It is a personal setting, so it lives in browser storage (per
+  // origin) and survives a reload. A choice picked while the filter is on stays in view until
+  // the filter is applied again (a tap on "Not picked yet", or a reload), so nothing jumps away
+  // under the owner's finger.
+  const FILTER_KEY = "llmlm.picker.show";
+  const filter = document.getElementById("filter");
+  const filterCount = document.getElementById("filter-count");
+  const filterEmpty = document.getElementById("filter-empty");
+  let only = false;
+  try { only = window.localStorage.getItem(FILTER_KEY) === "unpicked"; } catch (error) { only = false; }
+
+  function open(choice) { return choice.cards.length > 0 && choice.picks.length === 0; }
+  function count() {
+    if (!filterCount) return;
+    const left = choices.filter(open).length;
+    // A choice with no candidates is not counted as open, so "nothing waiting" is the honest
+    // claim, not "every choice has a pick".
+    filterCount.textContent = left === 0
+      ? "Nothing is waiting for a pick."
+      : left + " of " + choices.length + (choices.length === 1 ? " choice " : " choices ")
+        + (left === 1 ? "has" : "have") + " no pick yet.";
+  }
+  function applyFilter() {
+    if (!filter) return;
+    let visible = 0;
+    choices.forEach(function (choice) {
+      choice.section.hidden = only && !open(choice);
+      if (!choice.section.hidden) visible += 1;
+    });
+    filter.querySelectorAll("button[data-show]").forEach(function (button) {
+      button.setAttribute("aria-pressed", String((button.dataset.show === "unpicked") === only));
+    });
+    if (filterEmpty) filterEmpty.hidden = !(only && visible === 0);
+    count();
+  }
+  if (filter && choices.length) {
+    filter.hidden = false;
+    filter.addEventListener("click", function (event) {
+      const button = event.target.closest("button[data-show]");
+      if (!button) return;
+      only = button.dataset.show === "unpicked";
+      try { window.localStorage.setItem(FILTER_KEY, only ? "unpicked" : "all"); } catch (error) { /* private mode */ }
+      applyFilter();
+    });
+    applyFilter();
   }
 
   // The full-size viewer: one dialog, built here so the page itself carries no hidden image.
