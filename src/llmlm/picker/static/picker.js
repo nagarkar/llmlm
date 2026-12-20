@@ -91,9 +91,12 @@
   function count() {
     if (!filterCount) return;
     const left = choices.filter(open).length;
+    // A choice with no candidates is not counted as open, so "nothing waiting" is the honest
+    // claim, not "every choice has a pick".
     filterCount.textContent = left === 0
-      ? "Every choice has a pick."
-      : left + " of " + choices.length + (left === 1 ? " choice has" : " choices have") + " no pick yet.";
+      ? "Nothing is waiting for a pick."
+      : left + " of " + choices.length + (choices.length === 1 ? " choice " : " choices ")
+        + (left === 1 ? "has" : "have") + " no pick yet.";
   }
   function applyFilter() {
     if (!filter) return;

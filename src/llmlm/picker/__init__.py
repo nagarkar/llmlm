@@ -352,8 +352,8 @@ def render(page: Page) -> str:
         '<button type="button" class="button" data-show="unpicked" aria-pressed="false">'
         "Not picked yet</button>"
         '<p id="filter-count" class="filter-count" aria-live="polite"></p></div>\n'
-        '<p id="filter-empty" class="empty" hidden>Every choice has a pick. '
-        "Tap All to see them.</p>\n"
+        '<p id="filter-empty" class="empty" hidden>Nothing is waiting for a pick. '
+        "Tap All to see every choice.</p>\n"
         "<noscript><p>Picking needs the page's script; without it this page only shows the "
         "current picks.</p></noscript>\n"
         f"{choices}\n"
