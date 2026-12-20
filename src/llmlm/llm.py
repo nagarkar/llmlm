@@ -325,6 +325,12 @@ class RawReply:
 
 
 class Transport(Protocol):
+    """Common interface for named model-call backends, including live and scripted transports.
+
+    `send` accepts a model, messages, request parameters and a keyword-only tag,
+    and returns a `RawReply` containing reply text and usage details.
+    """
+
     name: str
 
     def send(self, model: str, messages: list[dict], params: dict, *, tag: str) -> RawReply: ...
