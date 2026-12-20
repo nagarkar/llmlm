@@ -634,3 +634,15 @@ def test_a_host_serves_the_page_and_records_a_valid_reply_its_own_way(host):
     assert status == 400
     assert "'x.png' is not one of the candidates offered for 'dragon'." in answer["problems"]
     assert server.picks["dragon"] == {"picks": [plate], "note": "horn"}
+
+
+def test_the_page_offers_a_not_picked_yet_filter_that_the_script_reveals():
+    text = picker.render(_page())
+    tree = _parse(text)
+    bar = [a for _, a in tree.tags if a.get("id") == "filter"][0]
+    assert "hidden" in bar  # without the script every choice stays in view
+    shows = [a["data-show"] for _, a in tree.tags if "data-show" in a]
+    assert shows == ["all", "unpicked"]
+    assert "Not picked yet" in text
+    empty = [a for _, a in tree.tags if a.get("id") == "filter-empty"][0]
+    assert "hidden" in empty
