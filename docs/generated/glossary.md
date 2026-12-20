@@ -32,5 +32,6 @@
 - **reference** (`llmlm.cast`): a plate attached to a render, in the order the reference text names it: the request's cast, then its prior plate.
 - **render** (`llmlm.images`): one `generate_image` call, one image back.
 - **spend cap** (`llmlm.llm`): `[llm].max_usd_per_run` (per run) or `[llm].max_usd_per_day` (per day) in a tool's settings: the client raises `SpendCapReached` before a call that would exceed it. A source it stops is recorded failed with a reason that starts `budget` (the stored name).
+- **tier** (`llmlm.image_prices`): Gemini's output size class, 1K, 2K or 4K.
 - **tool** (`llmlm`): a repo that calls a model through llmlm (ytlm, beelm, corpuslm, mailerlm, supplylm, authorlm, gamelm, podlm).
 - **usage** (`llmlm.ledger`): model spend: `usage.jsonl`, one line per model call.
