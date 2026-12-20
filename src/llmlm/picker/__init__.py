@@ -211,14 +211,19 @@ def _page_problems(page: Page) -> list[str]:
                 problems.append(f"Choice '{choice.id}' offers the file '{candidate.file}' twice.")
             files.add(candidate.file)
             path("The image URL", candidate.url, f" of '{candidate.file}'")
-        for pick in choice.picks:
-            if pick not in files:
-                problems.append(
-                    f"Choice '{choice.id}' has the pick '{pick}', "
-                    "which is not one of its candidates."
-                )
-        if not choice.several and len(choice.picks) > 1:
-            problems.append(f"Choice '{choice.id}' takes one pick and has {len(choice.picks)}.")
+        problems.extend(_page_pick_problems(choice, files))
+    return problems
+
+
+def _page_pick_problems(choice: Choice, files: set[str]) -> list[str]:
+    problems: list[str] = []
+    for pick in choice.picks:
+        if pick not in files:
+            problems.append(
+                f"Choice '{choice.id}' has the pick '{pick}', which is not one of its candidates."
+            )
+    if not choice.several and len(choice.picks) > 1:
+        problems.append(f"Choice '{choice.id}' takes one pick and has {len(choice.picks)}.")
     return problems
 
 

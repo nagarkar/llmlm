@@ -187,6 +187,33 @@ def test_urls_that_become_external_after_browser_normalization_are_declined(fiel
         picker.render(_page(**{field: url}))
 
 
+@pytest.mark.parametrize("several", [False, True])
+def test_page_pick_problems_preserve_diagnostic_order(several):
+    choice = picker.Choice(
+        id="dragon",
+        title="Dragon",
+        candidates=(
+            picker.Candidate("a.png", "/img/a.png"),
+            picker.Candidate("a.png", "//elsewhere/a.png"),
+        ),
+        picks=("missing.png", "a.png"),
+        several=several,
+    )
+    page = _page(back_url="//elsewhere/back", choices=(choice,))
+    with pytest.raises(picker.PickerError) as error:
+        picker.render(page)
+    problems = [
+        "The way back '//elsewhere/back' is not a path on the host: it must start with one '/'.",
+        "Choice 'dragon' offers the file 'a.png' twice.",
+        "The image URL '//elsewhere/a.png' of 'a.png' is not a path on the host: "
+        "it must start with one '/'.",
+        "Choice 'dragon' has the pick 'missing.png', which is not one of its candidates.",
+    ]
+    if not several:
+        problems.append("Choice 'dragon' takes one pick and has 2.")
+    assert str(error.value) == " ".join(problems)
+
+
 def test_each_choice_shows_its_title_description_rule_and_note_box_with_a_label():
     text = picker.render(_page())
     tree = _parse(text)
