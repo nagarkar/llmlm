@@ -85,7 +85,10 @@ it to litellm, which does not (`custom_headers` in `src/llmlm/llm.py`).
 
 ## Merging
 
-- Merge only on the owner's word in chat.
+- Merge once the change is tested: the full suite and the consumer
+  gate pass, and a change to a page has been tried in a browser. No
+  word from the owner is needed. The owner decided this on 2026-12-20:
+  "Once you test it, you can merge it."
 
 ## Rulings
 
