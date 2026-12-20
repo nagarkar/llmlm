@@ -66,7 +66,7 @@ name = "the foundations call no model"
 type = "forbidden"
 source_modules = [
   "llmlm.clock", "llmlm.files", "llmlm.schemas", "llmlm.ledger", "llmlm.prompts",
-  "llmlm.prices", "llmlm.estimate", "llmlm.usage",
+  "llmlm.prices", "llmlm.estimate", "llmlm.usage", "llmlm.image_prices",
 ]
 forbidden_modules = ["llmlm.llm"]
 

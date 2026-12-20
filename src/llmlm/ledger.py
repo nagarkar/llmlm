@@ -5,8 +5,8 @@ at 5 MB with two generations kept, written best-effort so a ledger failure never
 with an off switch passed as `logs_config`.
 
 - `usage.jsonl`   every model call: stage, prompt id, model, tokens (and cache reads and
-                  writes where the vendor reports them), cost or null, kind = api | chat,
-                  cached, tag, outcome.
+                  writes where the vendor reports them), cost or null,
+                  kind = api | chat | subscription, cached, tag, outcome.
 - `calls.jsonl`   every vendor call as it happens: `sent` with the input size and the most it can
                   cost, then `done` with how it ended. A `sent` with no `done` may have been billed.
 - `trace.jsonl`   every verb: argv, client id, workspace, duration, exit code.

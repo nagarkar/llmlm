@@ -38,6 +38,14 @@ Files: writing a file whole or not at all.
 
 Never imports: llm.
 
+## `llmlm.image_prices`
+
+`src/llmlm/image_prices.py`
+
+Image prices: what one rendered image costs, in US dollars, from the vendors' own pages.
+
+Never imports: llm, images, prices, usage.
+
 ## `llmlm.images`
 
 `src/llmlm/images.py`

@@ -54,10 +54,11 @@
   },
   "kind": {
    "type": "string",
-   "description": "api = billed by the tool; chat = a chat-road render, never summed.",
+   "description": "api = billed by the tool; chat = a chat-road render, never summed; subscription = a render on a flat plan (Codex on ChatGPT), cost 0.",
    "enum": [
     "api",
-    "chat"
+    "chat",
+    "subscription"
    ]
   },
   "cached": {

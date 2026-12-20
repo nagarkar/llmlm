@@ -3,15 +3,28 @@
 `generate_image(model, prompt, ...)` returns the image bytes. A `gemini/*` model takes the prompt
 and any input images (an image to edit, cast plates to hold a likeness to) through
 `generateContent`; an `openai/*` model with input images goes through the images EDITS endpoint
-(the `openai` package, up to 16 inputs); every other model goes through `litellm.image_generation`,
-which is text-to-image only and so declines input images. Rendering is an explicit act, so there is
-no silent degradation: every failure is an `ImageError` with a readable sentence, never a provider
-traceback. The key follows the model's vendor prefix (`llm.vendor_key_env`), never the text
-model's.
+(the `openai` package, up to 16 inputs); a `codex/*` model runs the Codex CLI headless on the
+owner's ChatGPT subscription (`codex exec` in a scratch folder, the inputs as `-i` files, the
+prompt on stdin), and collects the file it wrote; every other model goes through
+`litellm.image_generation`, which is text-to-image only and so declines input images.
+Rendering is an explicit act, so there is no silent degradation: every failure is an
+`ImageError` with a readable sentence, never a provider traceback. The key follows the model's
+vendor prefix (`llm.vendor_key_env`), never the text model's.
 
-A render has no token count and the vendors publish no flat per-image price, so its ledger line
-(`usage_line`) is a count: zero tokens, a null cost, kind `api`, which the usage board counts as
-`cost_unknown` rather than inventing a dollar figure.
+`generate_image` never falls back to another model: the caller names one. `render(models, ...)`
+is the fallback, explicit: it tries each model in order, says which ones it skipped and why, and
+returns the bytes with the model that drew them, so the ledger line names the right one.
+
+The Codex route: the binary is `LLMLM_CODEX_BIN`, else `codex` on PATH, else the copy the ChatGPT
+app installs (`CODEX_APP_BIN`). The part after `codex/` is a label only: OpenAI picks the image
+model on its server, so a cast pin records the route. Codex picks the pixels too, so `size` goes
+into the prompt as the wanted shape. One render is an agent turn of a minute or two
+(`CODEX_TIMEOUT`).
+
+Its ledger line (`usage_line`) has zero tokens. An API render's cost is the price table's
+(`llmlm.image_prices`), or null when the table does not price it, which the usage board counts as
+`cost_unknown` rather than inventing a dollar figure. A Codex render records 0.0 with kind
+`subscription`: it bills the plan, not a meter.
 
 Never imports: usage, estimate, prices. Needs the `images` extra (`openai`) only for edits.
 
@@ -27,16 +40,28 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from pathlib import Path
 
-from . import llm
+from . import image_prices, llm
 
 # gemini-2.5-flash-image is deprecated; Google names this its replacement
 # (ai.google.dev/gemini-api/docs/deprecations, 2026-10-22).
 DEFAULT_MODEL = "gemini/gemini-3.1-flash-lite-image"
 STAGE = "illustrations"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+API_TIMEOUT = 120
+CODEX_TIMEOUT = 600  # one render took 1-2 minutes on 2026-12-19
+CODEX_BIN_ENV = "LLMLM_CODEX_BIN"
+CODEX_APP_BIN = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+CODEX_OUT = "out.png"
 
 
 class ImageError(RuntimeError):
@@ -53,7 +78,8 @@ def generate_image(
     *,
     images: list[bytes] | None = None,
     size: str = "",
-    timeout: float = 120,
+    quality: str = "",
+    timeout: float | None = None,
     key: str | None = None,
     urlopen=None,
     image_generation=None,
@@ -61,8 +87,14 @@ def generate_image(
 ) -> bytes:
     """One image for `prompt` on `model`. `images` are the inputs (the image to edit first, then
     reference plates, in the order the prompt names them). `size` is the vendor's size string, ''
-    for its default; for a gemini/* model, a shape such as '16:9' sets the aspect ratio."""
+    for its default; for a gemini/* model, a shape such as '16:9' sets the aspect ratio; for a
+    codex/* model it is written into the prompt as the wanted shape. `quality` goes to openai/*
+    models only ('' for the vendor's default). `timeout` defaults to `API_TIMEOUT`, or
+    `CODEX_TIMEOUT` for codex/*."""
     images = list(images or [])
+    if model.startswith("codex/"):
+        return _codex(prompt, images, size, CODEX_TIMEOUT if timeout is None else timeout)
+    timeout = API_TIMEOUT if timeout is None else timeout
     urlopen = urlopen or urllib.request.urlopen  # looked up now, so a test can patch it
     key = key if key is not None else os.environ.get(llm.vendor_key_env(model), "")
     if model.startswith("gemini/"):
@@ -75,33 +107,178 @@ def generate_image(
         if not key:
             raise ImageError("no API key for image generation: set OPENAI_API_KEY in .env")
         return _openai_edit(
-            model.split("/", 1)[1], prompt, images, size, key, timeout, openai_client
+            model.split("/", 1)[1], prompt, images, size, quality, key, timeout, openai_client
         )
     if images:
         raise ImageError(
             f"an input image or reference plates need a gemini/* or openai/* image model; "
             f"'{model}' goes through litellm.image_generation, which is text-to-image only"
         )
-    return _text_to_image(model, prompt, size, timeout, image_generation)
+    return _text_to_image(model, prompt, size, quality, timeout, image_generation)
 
 
-def usage_line(model: str, tag: str, *, stage: str = STAGE, outcome: str = "ok") -> dict:
-    """The `usage.jsonl` event of one render (`llmlm.ledger.Ledger.usage`): a count, no cost."""
+def render(
+    models: list[str],
+    prompt: str,
+    *,
+    on_skip: Callable[[str, ImageError], None] | None = None,
+    **options,
+) -> tuple[bytes, str]:
+    """The first model in `models` that renders: its bytes and its name. Each failure before it
+    is reported, as a sentence on stderr or to `on_skip(model, error)`; when every model fails,
+    one `ImageError` names each failure. `options` go to `generate_image` for every model."""
+    if not models:
+        raise ImageError("no image model to render with: name at least one")
+    failures = []
+    for model in models:
+        try:
+            return generate_image(model, prompt, **options), model
+        except ImageError as error:
+            failures.append(f"{model}: {error}")
+            if on_skip is not None:
+                on_skip(model, error)
+            else:
+                print(f"llmlm: skipped image model {model}: {error}", file=sys.stderr)
+    raise ImageError("every image model failed: " + "; ".join(failures))
+
+
+def usage_line(
+    model: str,
+    tag: str,
+    *,
+    stage: str = STAGE,
+    outcome: str = "ok",
+    size: str = "",
+    quality: str = "",
+) -> dict:
+    """The `usage.jsonl` event of one render (`llmlm.ledger.Ledger.usage`). `size` and `quality`
+    are the ones the render was asked for. A gemini/* render is priced at its 1K tier, because
+    `generate_image` asks Gemini for no larger size; a codex/* render is 0.0 on the
+    subscription."""
+    if model.startswith("codex/"):
+        cost, kind = 0.0, "subscription"
+    elif model.startswith("gemini/"):
+        cost, kind = image_prices.price(model, "1K"), "api"
+    else:
+        cost, kind = image_prices.price(model, size, quality), "api"
     return {
         "stage": stage,
         "prompt_id": "image",
         "model": model,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost_usd": None,
-        "kind": "api",
+        "cost_usd": cost,
+        "kind": kind,
         "cached": False,
         "tag": tag,
         "outcome": outcome,
     }
 
 
-def _text_to_image(model, prompt, size, timeout, image_generation) -> bytes:
+def codex_bin() -> str:
+    """The Codex CLI: `LLMLM_CODEX_BIN`, else `codex` on PATH, else the ChatGPT app's copy."""
+    named = os.environ.get(CODEX_BIN_ENV, "")
+    if named:
+        if not os.access(named, os.X_OK):
+            raise ImageError(f"{CODEX_BIN_ENV} names {named}, which is not an executable file")
+        return named
+    found = shutil.which("codex")
+    if found:
+        return found
+    if os.access(CODEX_APP_BIN, os.X_OK):
+        return CODEX_APP_BIN
+    raise ImageError(
+        "the Codex CLI is not installed: install the ChatGPT app or Codex, or set "
+        f"{CODEX_BIN_ENV} to the codex binary"
+    )
+
+
+def _codex_prompt(prompt: str, count: int, size: str) -> str:
+    lines = [
+        "Generate one image with your image generation tool (do not write code, do not draw it "
+        "with a script).",
+    ]
+    if count:
+        lines.append(
+            f"The {count} attached image(s) are the references the description below names, "
+            "in that order."
+        )
+    if size:
+        lines.append(f"Shape of the image: {size} (width to height).")
+    lines += [
+        f"Save the image file into the current directory as {CODEX_OUT}. Reply only with done.",
+        "",
+        "Description:",
+        prompt,
+    ]
+    return "\n".join(lines)
+
+
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _codex(prompt, images, size, timeout) -> bytes:
+    binary = codex_bin()
+    try:
+        status = subprocess.run(
+            [binary, "login", "status"], capture_output=True, text=True, timeout=60
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ImageError(f"the Codex CLI at {binary} did not run: {error}") from error
+    if status.returncode != 0 or "not logged in" in (status.stdout + status.stderr).lower():
+        raise ImageError("Codex is not signed in: run `codex login` with the ChatGPT account")
+    generated = _codex_home() / "generated_images"
+    started = time.time() - 1
+    with tempfile.TemporaryDirectory(prefix="llmlm-codex-") as folder:
+        work = Path(folder)
+        command = [binary, "exec", "--skip-git-repo-check", "--sandbox", "workspace-write"]
+        for number, blob in enumerate(images, 1):
+            name = f"ref{number}.png" if image_mime(blob) == "image/png" else f"ref{number}.jpg"
+            (work / name).write_bytes(blob)
+            command += ["-i", name]
+        command.append("-")  # the prompt on stdin: -i takes several files and swallows a prompt
+        try:
+            done = subprocess.run(
+                command,
+                input=_codex_prompt(prompt, len(images), size),
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ImageError(
+                f"Codex image render timed out after {timeout:.0f} s; re-render or raise timeout"
+            ) from error
+        except OSError as error:
+            raise ImageError(f"the Codex CLI at {binary} did not run: {error}") from error
+        out = work / CODEX_OUT
+        if out.is_file() and out.stat().st_size:
+            return out.read_bytes()
+        newest = _newest_image(generated, started)
+        if newest is not None:
+            return newest.read_bytes()
+        detail = " ".join((done.stderr or done.stdout or "").split())[-300:]
+        if done.returncode != 0:
+            raise ImageError(f"Codex image render failed (exit {done.returncode}): {detail}")
+        raise ImageError(f"Codex finished without producing an image: {detail}")
+
+
+def _newest_image(folder: Path, since: float) -> Path | None:
+    if not folder.is_dir():
+        return None
+    fresh = [
+        path
+        for path in folder.rglob("*")
+        if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+        and path.is_file()
+        and path.stat().st_mtime >= since
+    ]
+    return max(fresh, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def _text_to_image(model, prompt, size, quality, timeout, image_generation) -> bytes:
     if image_generation is None:
         import litellm
 
@@ -109,7 +286,11 @@ def _text_to_image(model, prompt, size, timeout, image_generation) -> bytes:
         image_generation = litellm.image_generation
     try:
         response = image_generation(
-            model=model, prompt=prompt, timeout=timeout, **({"size": size} if size else {})
+            model=model,
+            prompt=prompt,
+            timeout=timeout,
+            **({"size": size} if size else {}),
+            **({"quality": quality} if quality else {}),
         )
     except Exception as error:  # noqa: BLE001 - a vendor's own types; one readable sentence
         raise ImageError(f"image model '{model}' failed: {str(error).strip()[:300]}") from error
@@ -123,7 +304,7 @@ def _text_to_image(model, prompt, size, timeout, image_generation) -> bytes:
     return base64.b64decode(b64)
 
 
-def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
+def _openai_edit(model, prompt, images, size, quality, key, timeout, client) -> bytes:
     """The images EDITS endpoint: the inputs plus the prompt, one image back."""
     files = []
     for number, blob in enumerate(images, 1):
@@ -148,6 +329,7 @@ def _openai_edit(model, prompt, images, size, key, timeout, client) -> bytes:
             prompt=prompt,
             n=1,
             **({"size": size} if size else {}),
+            **({"quality": quality} if quality else {}),
         )
     except Exception as error:  # noqa: BLE001
         raise ImageError(

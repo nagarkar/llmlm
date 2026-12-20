@@ -22,6 +22,15 @@ run verbs call it.
   (`src/llmlm/llm.py`), one exact model string, no wildcard
 - A tool's month of spend for its `usage` verb —
   `llmlm.usage.tool_spend(name, ledger_folder, settings_file, "YYYY-MM")`
+- Render one image, on the ChatGPT subscription through Codex or on an API —
+  `llmlm.images.generate_image("codex/chatgpt" | "gemini/..." | "openai/...", prompt, images=[...], size=...)`;
+  to fall back in a stated order,
+  `llmlm.images.render([models...], prompt, ...)`
+  returns `(bytes, model_that_drew)`; record
+  `llmlm.images.usage_line(model, tag, size=..., quality=...)`
+- What one image costs — `llmlm.image_prices.price(model, size, quality)`
+  (None when unpriced); add a price as a row with its source page and verified
+  date
 - Keep a character looking the same across rendered pictures (plates as
   references, candidate names, the record inside each image, the model-and-size
   pin) — `llmlm.cast`:

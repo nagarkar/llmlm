@@ -146,7 +146,7 @@ def test_an_empty_text_to_image_result_raises_an_image_error(response):
 
 
 def test_the_ledger_line_is_a_count_with_no_invented_cost():
-    line = images.usage_line("gemini/gemini-3.1-flash-lite-image", "slot-3")
+    line = images.usage_line("gemini/an-unpriced-image-model", "slot-3")
     assert line["tokens_in"] == 0 and line["cost_usd"] is None and line["stage"] == "illustrations"
 
 

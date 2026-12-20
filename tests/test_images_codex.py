@@ -1,0 +1,144 @@
+"""The Codex route and the fallback helper (`src/llmlm/images.py`): a fake `codex` executable
+stands in for the CLI, so no test runs the real one."""
+
+import json
+import stat
+import textwrap
+
+import pytest
+
+from llmlm import images, schemas
+
+PNG = b"\x89PNG\r\n\x1a\nrest"
+JPG = b"\xff\xd8\xffrest"
+
+FAKE = textwrap.dedent(
+    """\
+    #!/usr/bin/env python3
+    import json, os, sys, time
+    from pathlib import Path
+    mode = os.environ.get("FAKE_CODEX_MODE", "ok")
+    log = Path(os.environ["FAKE_CODEX_LOG"])
+    if sys.argv[1:3] == ["login", "status"]:
+        if mode == "signed_out":
+            print("Not logged in"); sys.exit(1)
+        print("Logged in using ChatGPT"); sys.exit(0)
+    stdin = sys.stdin.read()
+    refs = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "-i"]
+    log.write_text(json.dumps({"argv": sys.argv[1:], "stdin": stdin, "refs": [
+        Path(r).read_bytes().hex() for r in refs]}))
+    if mode == "ok":
+        Path("out.png").write_bytes(b"\\x89PNG\\r\\n\\x1a\\ndrawn")
+    elif mode == "generated":
+        folder = Path(os.environ["CODEX_HOME"]) / "generated_images" / "session"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "ig_1.png").write_bytes(b"\\x89PNG\\r\\n\\x1a\\nfromhome")
+    elif mode == "sleep":
+        time.sleep(5)
+    elif mode == "limit":
+        print("You've hit your usage limit.", file=sys.stderr); sys.exit(1)
+    """
+)
+
+
+@pytest.fixture
+def fake_codex(tmp_path, monkeypatch):
+    binary = tmp_path / "codex"
+    binary.write_text(FAKE)
+    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "log.json"
+    monkeypatch.setenv(images.CODEX_BIN_ENV, str(binary))
+    monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    return lambda: json.loads(log.read_text())
+
+
+def test_codex_renders_with_the_refs_as_files_and_the_prompt_on_stdin(fake_codex):
+    out = images.generate_image("codex/chatgpt", "a man in a thobe", images=[PNG, JPG], size="1:1")
+    assert out == b"\x89PNG\r\n\x1a\ndrawn"
+    seen = fake_codex()
+    assert seen["argv"][:5] == ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write",
+                                "-i"]  # fmt: skip
+    assert seen["argv"][-1] == "-" and seen["argv"].count("-i") == 2
+    assert seen["refs"] == [PNG.hex(), JPG.hex()]
+    assert "a man in a thobe" in seen["stdin"] and "1:1" in seen["stdin"]
+    assert "out.png" in seen["stdin"] and "do not write code" in seen["stdin"]
+
+
+def test_codex_falls_back_to_the_newest_file_in_generated_images(fake_codex, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "generated")
+    assert images.generate_image("codex/x", "draw") == b"\x89PNG\r\n\x1a\nfromhome"
+
+
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        ("signed_out", "not signed in"),
+        ("limit", r"exit 1.*usage limit"),
+        ("silent", "without producing an image"),
+    ],
+)
+def test_codex_failures_are_one_sentence(fake_codex, monkeypatch, mode, message):
+    monkeypatch.setenv("FAKE_CODEX_MODE", mode)
+    with pytest.raises(images.ImageError, match=message):
+        images.generate_image("codex/x", "draw")
+
+
+def test_a_codex_timeout_is_an_image_error(fake_codex, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "sleep")
+    with pytest.raises(images.ImageError, match="timed out after 1 s"):
+        images.generate_image("codex/x", "draw", timeout=1)
+
+
+def test_a_missing_codex_binary_is_named(tmp_path, monkeypatch):
+    monkeypatch.setenv(images.CODEX_BIN_ENV, str(tmp_path / "nope"))
+    with pytest.raises(images.ImageError, match="not an executable"):
+        images.generate_image("codex/x", "draw")
+    monkeypatch.delenv(images.CODEX_BIN_ENV)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(images, "CODEX_APP_BIN", str(tmp_path / "absent"))
+    with pytest.raises(images.ImageError, match="Codex CLI is not installed"):
+        images.codex_bin()
+
+
+def test_render_skips_a_failing_model_and_names_the_one_that_drew(fake_codex, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "signed_out")
+    skipped = []
+
+    def generation(**kwargs):
+        import base64
+
+        return {"data": [{"b64_json": base64.b64encode(PNG).decode()}]}
+
+    blob, model = images.render(
+        ["codex/x", "openai/dall-e-3"],
+        "draw",
+        image_generation=generation,
+        on_skip=lambda name, error: skipped.append((name, str(error))),
+    )
+    assert (blob, model) == (PNG, "openai/dall-e-3")
+    assert skipped[0][0] == "codex/x" and "not signed in" in skipped[0][1]
+
+
+def test_render_raises_naming_every_failure(fake_codex, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "signed_out")
+    with pytest.raises(images.ImageError, match=r"codex/x: .*; gemini/y: .*GEMINI_API_KEY"):
+        images.render(["codex/x", "gemini/y"], "draw", key="")
+    assert "skipped image model codex/x" in capsys.readouterr().err
+    with pytest.raises(images.ImageError, match="at least one"):
+        images.render([], "draw")
+
+
+def test_a_codex_ledger_line_is_zero_on_the_subscription():
+    line = images.usage_line("codex/chatgpt", "panel-1")
+    assert line["cost_usd"] == 0.0 and line["kind"] == "subscription"
+    schemas.validate("usage_line", line | {"at": "2026-12-19T00:00:00Z"})
+
+
+def test_api_ledger_lines_carry_the_table_price_or_null():
+    gemini = images.usage_line("gemini/gemini-3.1-flash-lite-image", "t", size="16:9")
+    assert gemini["cost_usd"] == 0.0336 and gemini["kind"] == "api"
+    openai = images.usage_line("openai/gpt-image-2", "t", size="1024x1536", quality="high")
+    assert round(openai["cost_usd"], 3) == 0.165
+    assert images.usage_line("openai/gpt-image-2", "t", size="1024x1536")["cost_usd"] is None
+    assert images.usage_line("stability/sd", "t")["cost_usd"] is None
