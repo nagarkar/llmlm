@@ -125,3 +125,11 @@ Never imports: llm, prices.
 Video: one clip from an opening image, one lip sync, or one performance, per call on a fal.ai endpoint.
 
 Never imports: usage, estimate, prices, cast, picker. The key follows the model's vendor prefix
+
+## `llmlm.vision`
+
+`src/llmlm/vision.py`
+
+Looking at a picture: one question about one or more images, answered as JSON (`look`).
+
+Never imports: usage, estimate, prices.
