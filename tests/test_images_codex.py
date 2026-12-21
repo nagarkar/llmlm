@@ -75,7 +75,7 @@ def test_codex_renders_with_the_refs_as_files_and_the_prompt_on_stdin(fake_codex
     assert (
         "do not write code" in seen["stdin"] and "do not read the imagegen skill" in seen["stdin"]
     )
-    assert "add no new creative requirements" in seen["stdin"]
+    assert "add no new creative requirements" in seen["stdin"] and "120000" in seen["stdin"]
     assert seen["keys"] == []  # the plan, never an API key
 
 
@@ -183,9 +183,27 @@ def _rollout(home, thread):
             },
         },
         {
+            "timestamp": "2026-12-21T16:50:11.500Z",
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "c1",
+                "output": "Script running with cell ID 1",
+            },
+        },
+        {
+            "timestamp": "2026-12-21T16:50:13.000Z",
+            "type": "response_item",
+            "payload": {"type": "function_call", "call_id": "c2", "arguments": '{"cell_id":"1"}'},
+        },
+        {
             "timestamp": "2026-12-21T16:50:40.500Z",
             "type": "response_item",
-            "payload": {"type": "custom_tool_call_output", "call_id": "c1"},
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "c2",
+                "output": [{"type": "input_text", "text": "Script completed"}],
+            },
         },
         {"timestamp": "2026-12-21T16:50:42.000Z", "type": "event_msg", "payload": {}},
     ]
@@ -203,7 +221,8 @@ def test_a_codex_render_is_traced_from_its_own_session_log(fake_codex, tmp_path)
     assert line["images_in"] == 1 and line["bytes_in"] == len(PNG)
     assert line["before_image_seconds"] == 6.5 and line["image_seconds"] == 30.0
     assert line["after_image_seconds"] == 1.5 and line["codex_seconds"] == 38.0
-    assert line["image_prompt"] == 'a "bold" ink panel' and line["codex_tool_calls"] == 1
+    assert line["image_prompt"] == 'a "bold" ink panel' and line["codex_tool_calls"] == 2
+    assert line["codex_checks"] == 1
 
 
 def test_a_failed_render_is_traced_too_and_a_broken_callback_breaks_nothing(

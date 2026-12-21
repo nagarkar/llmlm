@@ -256,6 +256,8 @@ def _codex_prompt(prompt: str, count: int, size: str) -> str:
         "file first.",
         "If you restate the description for the tool, keep every detail of it and add no new "
         "creative requirements.",
+        "Wait for the tool to finish in that one call (a yield time of 120000 ms) rather than "
+        "checking back on it.",
     ]
     if count:
         lines.append(
@@ -400,10 +402,17 @@ def _codex_trace(thread: str) -> dict:
                      "codex_tool_calls": len(calls)}  # fmt: skip
         if image is None:
             return out
-        call_id = image["payload"].get("call_id")
-        back = next((row for row in rows if row.get("payload", {}).get("type")
+        # The tool runs as a script cell: an answer that says it is still
+        # running is followed by the agent checking back, so the image is
+        # back at the first answer after the call that carries the picture
+        # or says the script completed.
+        after = rows[rows.index(image) + 1 :]
+        back = next((row for row in after if row.get("payload", {}).get("type")
                      in ("custom_tool_call_output", "function_call_output")
-                     and row["payload"].get("call_id") == call_id), None)  # fmt: skip
+                     and _finished(row["payload"])), None)  # fmt: skip
+        out["codex_checks"] = sum(1 for row in after if row.get("payload", {}).get("type")
+                                  in ("custom_tool_call", "function_call")
+                                  and (back is None or at(row) <= at(back)))  # fmt: skip
         out["before_image_seconds"] = round((at(image) - first).total_seconds(), 2)
         if back is not None:
             out["image_seconds"] = round((at(back) - at(image)).total_seconds(), 2)
@@ -418,6 +427,11 @@ def _codex_trace(thread: str) -> dict:
         return out
     except Exception:  # noqa: BLE001 — a trace must not break the render it measures
         return {}
+
+
+def _finished(payload: dict) -> bool:
+    said = json.dumps(payload.get("output"))
+    return "input_image" in said or "Script completed" in said or "Script running" not in said
 
 
 def _newest_image(folder: Path) -> Path | None:
