@@ -383,8 +383,24 @@ def test_a_failed_candidate_leaves_the_others_written_then_raises(tmp_path):
     request = cast.Request("a river", look="ink", count=2)
     with pytest.raises(RuntimeError, match="model said no"):
         cast.render(tmp_path, "river", request, [], _pin(), AUTHORLM, generator=flaky,
-                    on_written=landed.append, parallel=1)  # fmt: skip
+                    on_written=landed.append)  # fmt: skip
     assert len(landed) == 1 and (tmp_path / landed[0]).is_file()
+
+
+def test_one_image_renders_on_the_calling_thread(tmp_path):
+    import threading
+
+    threads = []
+
+    def where(prompt, input_image, references):
+        threads.append(threading.current_thread())
+        return PNG
+
+    cast.render(tmp_path, "river", cast.Request("a river", look="ink", count=1), [], _pin(),
+                AUTHORLM, generator=where)  # fmt: skip
+    cast.render(tmp_path, "river", cast.Request("a river", look="ink", count=2), [], _pin(),
+                AUTHORLM, generator=where, parallel=1)  # fmt: skip
+    assert threads == [threading.current_thread()] * 3
 
 
 def test_render_stores_under_the_callers_prefix_and_marks_off_model(tmp_path):

@@ -565,20 +565,35 @@ def render(
         files.write_atomic(folder / name, image_with_metadata(image, stored))
         return name
 
-    failures: list[tuple[int, BaseException]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(parallel, request.count or 1))) as pool:
-        futures = {pool.submit(one, offset): offset for offset in range(request.count)}
-        for future in as_completed(futures):
-            try:
-                name = future.result()
-            except BaseException as failure:  # noqa: BLE001 — raised below, after the rest land
-                failures.append((futures[future], failure))
-                continue
-            done[futures[future]] = name
-            if on_written is not None:
-                on_written(name)
-    if failures:
-        raise min(failures, key=lambda pair: pair[0])[1]
+    def landed(offset: int, name: str) -> None:
+        done[offset] = name
+        if on_written is not None:
+            on_written(name)
+
+    workers = max(1, min(parallel, request.count or 1))
+    if workers == 1:  # in turn, on this thread: an interrupt stops it at once
+        for offset in range(request.count):
+            landed(offset, one(offset))
+    else:
+        failures: list[tuple[int, BaseException]] = []
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = {pool.submit(one, offset): offset for offset in range(request.count)}
+            for future in as_completed(futures):
+                try:
+                    name = future.result()
+                except Exception as failure:  # noqa: BLE001 — raised below, after the rest land
+                    failures.append((futures[future], failure))
+                    continue
+                landed(futures[future], name)
+        except BaseException:
+            # Interrupted (Ctrl-C): start nothing more and do not wait for
+            # the calls already out.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+        if failures:
+            raise min(failures, key=lambda pair: pair[0])[1]
     written = [done[offset] for offset in sorted(done)]
     return Rendered(
         written=written,

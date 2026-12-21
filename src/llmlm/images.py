@@ -100,8 +100,8 @@ def generate_image(
     try:
         return _generate(model, prompt, images, size, quality, timeout, key, urlopen,
                          image_generation, openai_client, detail)  # fmt: skip
-    except ImageError as failure:
-        error = str(failure)
+    except BaseException as failure:  # noqa: BLE001 — traced as failed, then raised as it was
+        error = str(failure) or type(failure).__name__
         raise
     finally:
         if on_trace is not None:
@@ -325,6 +325,12 @@ def _codex(prompt, images, size, timeout, detail=None) -> bytes:
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as error:
+            said = error.stdout or ""
+            thread, _ = _codex_events(said.decode("utf-8", "replace") if isinstance(said, bytes)
+                                      else said)  # fmt: skip
+            if thread:  # the session log still says how far it got
+                detail["codex_thread"] = thread
+                detail.update(_codex_trace(thread))
             raise ImageError(
                 f"Codex image render timed out after {timeout:.0f} s; re-render or raise timeout"
             ) from error
@@ -388,16 +394,13 @@ def _codex_trace(thread: str) -> dict:
 
         first, last = at(rows[0]), at(rows[-1])
         calls = [row for row in rows if row.get("payload", {}).get("type")
-                 in ("custom_tool_call", "function_call")]  # fmt: skip
-        image = next(
-            (
-                row
-                for row in calls
-                if "image_gen"
-                in str(row["payload"].get("input") or row["payload"].get("arguments") or "")
-            ),
-            None,
-        )
+                 in ("custom_tool_call", "function_call", "image_generation_call")]  # fmt: skip
+        # The image tool is called through a script cell (its name in the
+        # code), as a direct call (its name in `name` or `namespace`), or
+        # natively (an image_generation_call record).
+        image = next((row for row in calls
+                      if row["payload"].get("type") == "image_generation_call"
+                      or "image_gen" in json.dumps(row["payload"])), None)  # fmt: skip
         out: dict = {"codex_seconds": round((last - first).total_seconds(), 2),
                      "codex_tool_calls": len(calls)}  # fmt: skip
         if image is None:
@@ -410,6 +413,14 @@ def _codex_trace(thread: str) -> dict:
         back = next((row for row in after if row.get("payload", {}).get("type")
                      in ("custom_tool_call_output", "function_call_output")
                      and _finished(row["payload"])), None)  # fmt: skip
+        native = image["payload"].get("type") == "image_generation_call"
+        if native:  # logged once, when it is done: its start is not in the log
+            out["image_done_seconds"] = round((at(image) - first).total_seconds(), 2)
+            out["after_image_seconds"] = round((last - at(image)).total_seconds(), 2)
+            said = image["payload"].get("revised_prompt") or image["payload"].get("prompt")
+            if isinstance(said, str):
+                out["image_prompt"] = said
+            return out
         out["codex_checks"] = sum(1 for row in after if row.get("payload", {}).get("type")
                                   in ("custom_tool_call", "function_call")
                                   and (back is None or at(row) <= at(back)))  # fmt: skip

@@ -239,3 +239,48 @@ def test_a_failed_render_is_traced_too_and_a_broken_callback_breaks_nothing(
         raise ValueError("trace sink down")
 
     assert images.generate_image("codex/x", "draw", on_trace=broken).endswith(b"drawn")
+
+
+def test_a_direct_or_native_image_call_is_found_by_name(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    folder = tmp_path / "sessions" / "2026" / "12" / "21"
+    folder.mkdir(parents=True)
+
+    def log(thread, rows):
+        (folder / f"rollout-x-{thread}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+
+    start = {"timestamp": "2026-12-21T16:50:00.000Z", "payload": {}}
+    log("direct", [start,
+        {"timestamp": "2026-12-21T16:50:05.000Z", "payload": {
+            "type": "function_call", "name": "image_gen", "call_id": "c",
+            "arguments": json.dumps({"prompt": "a padre"})}},
+        {"timestamp": "2026-12-21T16:50:35.000Z", "payload": {
+            "type": "function_call_output", "call_id": "c", "output": "saved"}},
+        {"timestamp": "2026-12-21T16:50:36.000Z", "payload": {}}])  # fmt: skip
+    got = images._codex_trace("direct")
+    assert got["image_seconds"] == 30.0 and got["image_prompt"] == "a padre"
+    log("native", [start,
+        {"timestamp": "2026-12-21T16:50:40.000Z", "payload": {
+            "type": "image_generation_call", "revised_prompt": "a monk"}},
+        {"timestamp": "2026-12-21T16:50:42.000Z", "payload": {}}])  # fmt: skip
+    got = images._codex_trace("native")
+    assert got["image_done_seconds"] == 40.0 and got["image_prompt"] == "a monk"
+
+
+def test_a_timed_out_codex_render_keeps_its_thread(fake_codex, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "sleep")
+    seen = []
+    with pytest.raises(images.ImageError, match="timed out"):
+        images.generate_image("codex/x", "draw", timeout=1, on_trace=seen.append)
+    assert seen[0]["ok"] is False
+
+
+def test_any_failure_is_traced_as_failed(monkeypatch):
+    def boom(*_args, **_kw):
+        raise KeyError("no such thing")
+
+    monkeypatch.setattr(images, "_generate", boom)
+    seen = []
+    with pytest.raises(KeyError):
+        images.generate_image("gemini/x", "draw", on_trace=seen.append)
+    assert seen[0]["ok"] is False and "no such thing" in seen[0]["error"]
