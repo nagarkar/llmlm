@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -83,16 +84,68 @@ def generate_image(
     urlopen=None,
     image_generation=None,
     openai_client=None,
+    on_trace: Callable[[dict], None] | None = None,
 ) -> bytes:
     """One image for `prompt` on `model`. `images` are the inputs (the image to edit first, then
     reference plates, in the order the prompt names them). `size` is the vendor's size string, ''
     for its default; for a gemini/* model, a shape such as '16:9' sets the aspect ratio; for a
     codex/* model it is written into the prompt as the wanted shape. `quality` goes to openai/*
     models only ('' for the vendor's default). `timeout` defaults to `API_TIMEOUT`, or
-    `CODEX_TIMEOUT` for codex/*."""
+    `CODEX_TIMEOUT` for codex/*. `on_trace`, when given, gets one dict per call, success or
+    failure, once it ends (`trace`'s shape); a broken callback never breaks the render."""
     images = list(images or [])
+    detail: dict = {}
+    started = time.monotonic()
+    error = ""
+    try:
+        return _generate(model, prompt, images, size, quality, timeout, key, urlopen,
+                         image_generation, openai_client, detail)  # fmt: skip
+    except ImageError as failure:
+        error = str(failure)
+        raise
+    finally:
+        if on_trace is not None:
+            try:
+                on_trace(trace(model, prompt, images, time.monotonic() - started, error, detail))
+            except Exception:  # noqa: BLE001 — a trace must not break the render it measures
+                pass
+
+
+def trace(
+    model: str, prompt: str, images: list[bytes], seconds: float, error: str, detail: dict
+) -> dict:
+    """One render's trace: model, wall seconds, how much went in, whether it worked, and for a
+    codex/* render its thread id (the name of Codex's own session log) and the split of the
+    agent turn from `_codex_trace`: seconds before the image tool was called, in it, after it,
+    and the prompt Codex actually sent the image tool (Codex rewrites ours)."""
+    return {
+        "model": model,
+        "seconds": round(seconds, 2),
+        "prompt_chars": len(prompt),
+        "images_in": len(images),
+        "bytes_in": sum(len(blob) for blob in images),
+        "ok": not error,
+        **({"error": error[:300]} if error else {}),
+        **detail,
+    }
+
+
+def _generate(
+    model,
+    prompt,
+    images,
+    size,
+    quality,
+    timeout,
+    key,
+    urlopen,
+    image_generation,
+    openai_client,
+    detail,
+) -> bytes:
     if model.startswith("codex/"):
-        return _codex(prompt, images, size, CODEX_TIMEOUT if timeout is None else timeout)
+        return _codex(prompt, images, size, CODEX_TIMEOUT if timeout is None else timeout,
+                      detail)  # fmt: skip
     timeout = API_TIMEOUT if timeout is None else timeout
     urlopen = urlopen or urllib.request.urlopen  # looked up now, so a test can patch it
     key = key if key is not None else os.environ.get(llm.vendor_key_env(model), "")
@@ -193,9 +246,16 @@ def codex_bin() -> str:
 
 
 def _codex_prompt(prompt: str, count: int, size: str) -> str:
+    # Codex rewrites the description before it calls the image tool, folding in what it sees in
+    # the references; its imagegen skill is what keeps that rewrite faithful, and reading it
+    # cost a turn on every render (2026-12-21 trace: about 3 s). The one rule that matters is
+    # stated here instead. The file is collected from generated_images/<thread>, so no copy turn.
     lines = [
         "Generate one image with your image generation tool (do not write code, do not draw it "
-        "with a script).",
+        "with a script). Call the tool directly: do not read the imagegen skill or any other "
+        "file first.",
+        "If you restate the description for the tool, keep every detail of it and add no new "
+        "creative requirements.",
     ]
     if count:
         lines.append(
@@ -205,7 +265,8 @@ def _codex_prompt(prompt: str, count: int, size: str) -> str:
     if size:
         lines.append(f"Shape of the image: {size} (width to height).")
     lines += [
-        f"Save the image file into the current directory as {CODEX_OUT}. Reply only with done.",
+        "Do not copy, move, resize or edit the image afterwards: it is collected from where "
+        "the tool saves it. Reply only with done.",
         "",
         "Description:",
         prompt,
@@ -223,7 +284,8 @@ def _codex_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in ("CODEX_API_KEY", "OPENAI_API_KEY")}
 
 
-def _codex(prompt, images, size, timeout) -> bytes:
+def _codex(prompt, images, size, timeout, detail=None) -> bytes:
+    detail = {} if detail is None else detail
     binary = codex_bin()
     env = _codex_env()
     try:
@@ -267,6 +329,9 @@ def _codex(prompt, images, size, timeout) -> bytes:
         except OSError as error:
             raise ImageError(f"the Codex CLI at {binary} did not run: {error}") from error
         thread, problem = _codex_events(done.stdout or "")
+        if thread:
+            detail["codex_thread"] = thread
+            detail.update(_codex_trace(thread))
         if done.returncode != 0:
             detail = problem or " ".join((done.stderr or "").split())[-300:]
             raise ImageError(f"Codex image render failed (exit {done.returncode}): {detail}")
@@ -301,6 +366,58 @@ def _codex_events(stdout: str) -> tuple[str, str]:
     if not re.fullmatch(r"[0-9A-Za-z-]+", thread):
         thread = ""  # a folder name, never a path
     return thread, problem
+
+
+def _codex_trace(thread: str) -> dict:
+    """Where one Codex render's time went, from its own session log
+    (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl`): seconds before the image tool
+    was called, in it, and after it, the number of tool calls the agent made, and the prompt it
+    sent the image tool. {} when the log is not there or reads oddly: a trace is best-effort."""
+    try:
+        found = sorted((_codex_home() / "sessions").glob(f"*/*/*/rollout-*-{thread}.jsonl"))
+        if not found:
+            return {}
+        rows = [json.loads(line) for line in found[-1].read_text(encoding="utf-8").splitlines()
+                if line.strip()]  # fmt: skip
+        from datetime import datetime
+
+        def at(row):
+            return datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00"))
+
+        first, last = at(rows[0]), at(rows[-1])
+        calls = [row for row in rows if row.get("payload", {}).get("type")
+                 in ("custom_tool_call", "function_call")]  # fmt: skip
+        image = next(
+            (
+                row
+                for row in calls
+                if "image_gen"
+                in str(row["payload"].get("input") or row["payload"].get("arguments") or "")
+            ),
+            None,
+        )
+        out: dict = {"codex_seconds": round((last - first).total_seconds(), 2),
+                     "codex_tool_calls": len(calls)}  # fmt: skip
+        if image is None:
+            return out
+        call_id = image["payload"].get("call_id")
+        back = next((row for row in rows if row.get("payload", {}).get("type")
+                     in ("custom_tool_call_output", "function_call_output")
+                     and row["payload"].get("call_id") == call_id), None)  # fmt: skip
+        out["before_image_seconds"] = round((at(image) - first).total_seconds(), 2)
+        if back is not None:
+            out["image_seconds"] = round((at(back) - at(image)).total_seconds(), 2)
+            out["after_image_seconds"] = round((last - at(back)).total_seconds(), 2)
+        body = str(image["payload"].get("input") or image["payload"].get("arguments") or "")
+        said = re.search(r'prompt"?\s*:\s*"((?:[^"\\]|\\.)*)"', body)
+        if said:
+            try:
+                out["image_prompt"] = json.loads(f'"{said.group(1)}"')
+            except json.JSONDecodeError:
+                out["image_prompt"] = said.group(1)
+        return out
+    except Exception:  # noqa: BLE001 — a trace must not break the render it measures
+        return {}
 
 
 def _newest_image(folder: Path) -> Path | None:

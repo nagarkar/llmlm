@@ -347,6 +347,46 @@ def test_render_writes_n_candidates_with_the_plates_attached_and_the_record_insi
     assert again.written[0].endswith("-03.png")
 
 
+def test_candidates_render_side_by_side_and_report_as_each_lands(tmp_path):
+    import threading
+    import time
+
+    started = threading.Barrier(3, timeout=5)  # all three calls are in flight at once
+    order = iter([0.3, 0.0, 0.15])  # the first-numbered one finishes last
+    lock = threading.Lock()
+
+    def slow(prompt, input_image, references):
+        with lock:
+            wait = next(order)
+        started.wait()
+        time.sleep(wait)
+        return PNG
+
+    landed = []
+    request = cast.Request("a river", look="ink", count=3)
+    out = cast.render(tmp_path, "river", request, [], _pin(), AUTHORLM, generator=slow,
+                      on_written=landed.append)  # fmt: skip
+    assert [name[-6:] for name in out.written] == ["01.png", "02.png", "03.png"]
+    assert [name[-6:] for name in landed] == ["02.png", "03.png", "01.png"]
+
+
+def test_a_failed_candidate_leaves_the_others_written_then_raises(tmp_path):
+    calls = []
+
+    def flaky(prompt, input_image, references):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("model said no")
+        return PNG
+
+    landed = []
+    request = cast.Request("a river", look="ink", count=2)
+    with pytest.raises(RuntimeError, match="model said no"):
+        cast.render(tmp_path, "river", request, [], _pin(), AUTHORLM, generator=flaky,
+                    on_written=landed.append, parallel=1)  # fmt: skip
+    assert len(landed) == 1 and (tmp_path / landed[0]).is_file()
+
+
 def test_render_stores_under_the_callers_prefix_and_marks_off_model(tmp_path):
     stage = _plate(tmp_path, "stage-aaaaaaaa-0000-01.png")
     pin = cast.resolve_pin({"model": "gemini/test-image", "image_size": ""}, model="gemini/other")

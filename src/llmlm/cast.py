@@ -66,6 +66,7 @@ import struct
 import tomllib
 import zlib
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -90,6 +91,7 @@ _SMALL_WORDS = {"of", "the", "and", "in", "a", "on"}
 
 # (prompt, input image or None, reference plates in order) -> image bytes
 Generator = Callable[[str, bytes | None, list[bytes]], bytes]
+MAX_PARALLEL = 4  # candidates of one render drawn at once
 
 
 class CastError(LookupError):
@@ -515,11 +517,19 @@ def render(
     *,
     generator: Generator | None = None,
     now: clock_module.Clock = clock_module.utc_now,
+    on_written: Callable[[str], None] | None = None,
+    parallel: int = MAX_PARALLEL,
 ) -> Rendered:
     """Render `request.count` new candidates into `folder` under `slug`, each with the request's
     plates attached and the record of what it was made from stored inside it. `CastError`, with
     nothing written and no model called, when a named character has no plate. Picking a
-    candidate is the caller's act."""
+    candidate is the caller's act.
+
+    The candidates render side by side, up to `parallel` at once (1 renders them in turn): each
+    is its own model call, and a Codex render is a minute of mostly waiting. Their numbers are
+    fixed before any call, so `written` is in number order whatever order they finish in.
+    `on_written(name)` is called as each file lands, for a caller showing progress. When a call
+    fails, the others still finish and stay written, then the first failure is raised."""
     settings = settings or Settings()
     folder = Path(folder)
     references = attach(characters, request, settings)
@@ -535,8 +545,9 @@ def render(
     stylehash = style_hash(request.look)
     first = next_number(folder, slug)
     prefix = settings.prefix
-    written: list[str] = []
-    for offset in range(request.count):
+    done: dict[int, str] = {}
+
+    def one(offset: int) -> str:
         image = generator(composed, request.input_image, plates)
         name = candidate_name(slug, deschash, stylehash, first + offset, image_ext(image))
         stored = {
@@ -552,7 +563,23 @@ def render(
             **{f"{prefix}:{key}": value for key, value in request.extra.items()},
         }
         files.write_atomic(folder / name, image_with_metadata(image, stored))
-        written.append(name)
+        return name
+
+    failures: list[tuple[int, BaseException]] = []
+    with ThreadPoolExecutor(max_workers=max(1, min(parallel, request.count or 1))) as pool:
+        futures = {pool.submit(one, offset): offset for offset in range(request.count)}
+        for future in as_completed(futures):
+            try:
+                name = future.result()
+            except BaseException as failure:  # noqa: BLE001 — raised below, after the rest land
+                failures.append((futures[future], failure))
+                continue
+            done[futures[future]] = name
+            if on_written is not None:
+                on_written(name)
+    if failures:
+        raise min(failures, key=lambda pair: pair[0])[1]
+    written = [done[offset] for offset in sorted(done)]
     return Rendered(
         written=written,
         desc_hash=deschash,

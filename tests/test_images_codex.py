@@ -72,7 +72,10 @@ def test_codex_renders_with_the_refs_as_files_and_the_prompt_on_stdin(fake_codex
     assert seen["argv"][-1] == "-" and seen["argv"].count("-i") == 2
     assert seen["refs"] == [PNG.hex(), JPG.hex()]
     assert "a man in a thobe" in seen["stdin"] and "1:1" in seen["stdin"]
-    assert "out.png" in seen["stdin"] and "do not write code" in seen["stdin"]
+    assert (
+        "do not write code" in seen["stdin"] and "do not read the imagegen skill" in seen["stdin"]
+    )
+    assert "add no new creative requirements" in seen["stdin"]
     assert seen["keys"] == []  # the plan, never an API key
 
 
@@ -163,3 +166,57 @@ def test_api_ledger_lines_carry_the_table_price_or_null():
     assert round(openai["cost_usd"], 3) == 0.165
     assert images.usage_line("openai/gpt-image-2", "t", size="1024x1536")["cost_usd"] is None
     assert images.usage_line("stability/sd", "t")["cost_usd"] is None
+
+
+def _rollout(home, thread):
+    folder = home / "sessions" / "2026" / "12" / "21"
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = [
+        {"timestamp": "2026-12-21T16:50:04.000Z", "type": "session_meta", "payload": {}},
+        {
+            "timestamp": "2026-12-21T16:50:10.500Z",
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call",
+                "call_id": "c1",
+                "input": 'await tools.image_gen__imagegen({prompt:"a \\"bold\\" ink panel"})',
+            },
+        },
+        {
+            "timestamp": "2026-12-21T16:50:40.500Z",
+            "type": "response_item",
+            "payload": {"type": "custom_tool_call_output", "call_id": "c1"},
+        },
+        {"timestamp": "2026-12-21T16:50:42.000Z", "type": "event_msg", "payload": {}},
+    ]
+    (folder / f"rollout-2026-12-21T08-50-04-{thread}.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows)
+    )
+
+
+def test_a_codex_render_is_traced_from_its_own_session_log(fake_codex, tmp_path):
+    _rollout(tmp_path / "codex-home", "01thread")
+    seen = []
+    images.generate_image("codex/x", "draw", images=[PNG], on_trace=seen.append)
+    (line,) = seen
+    assert line["ok"] and line["model"] == "codex/x" and line["codex_thread"] == "01thread"
+    assert line["images_in"] == 1 and line["bytes_in"] == len(PNG)
+    assert line["before_image_seconds"] == 6.5 and line["image_seconds"] == 30.0
+    assert line["after_image_seconds"] == 1.5 and line["codex_seconds"] == 38.0
+    assert line["image_prompt"] == 'a "bold" ink panel' and line["codex_tool_calls"] == 1
+
+
+def test_a_failed_render_is_traced_too_and_a_broken_callback_breaks_nothing(
+    fake_codex, monkeypatch
+):
+    monkeypatch.setenv("FAKE_CODEX_MODE", "limit")
+    seen = []
+    with pytest.raises(images.ImageError):
+        images.generate_image("codex/x", "draw", on_trace=seen.append)
+    assert seen[0]["ok"] is False and "usage limit" in seen[0]["error"]
+    monkeypatch.setenv("FAKE_CODEX_MODE", "ok")
+
+    def broken(_line):
+        raise ValueError("trace sink down")
+
+    assert images.generate_image("codex/x", "draw", on_trace=broken).endswith(b"drawn")
