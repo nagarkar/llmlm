@@ -77,3 +77,16 @@ def test_a_look_that_fails_says_why(fake_codex, monkeypatch, mode, says):
 def test_a_look_needs_an_image():
     with pytest.raises(vision.VisionError, match="at least one image"):
         vision.look("q", [], SCHEMA)
+
+
+def test_a_missing_codex_binary_is_a_vision_error(tmp_path, monkeypatch):
+    missing = tmp_path / "missing-codex"
+    monkeypatch.setenv(images.CODEX_BIN_ENV, str(missing))
+    traced = []
+    with pytest.raises(vision.VisionError, match="not an executable file") as caught:
+        vision.look("q", [PNG], SCHEMA, on_trace=traced.append)
+    assert str(missing) in str(caught.value)
+    assert isinstance(caught.value.__cause__, images.ImageError)
+    assert len(traced) == 1
+    assert traced[0]["ok"] is False
+    assert traced[0]["error"] == str(caught.value)
