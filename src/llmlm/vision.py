@@ -58,8 +58,8 @@ def look(
 def _look(prompt: str, images: list[bytes], schema: dict, timeout: float) -> dict:
     if not images:
         raise VisionError("a look needs at least one image")
-    binary, env = codex_bin(), _codex_env()
     try:
+        binary, env = codex_bin(), _codex_env()
         codex_signed_in(binary, env)
     except ImageError as error:
         raise VisionError(str(error)) from error
