@@ -286,10 +286,8 @@ def _codex_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in ("CODEX_API_KEY", "OPENAI_API_KEY")}
 
 
-def _codex(prompt, images, size, timeout, detail=None) -> bytes:
-    detail = {} if detail is None else detail
-    binary = codex_bin()
-    env = _codex_env()
+def codex_signed_in(binary: str, env: dict) -> None:
+    """Raise ImageError unless the Codex CLI is signed in with ChatGPT (the plan, not a meter)."""
     try:
         status = subprocess.run(
             [binary, "login", "status"], capture_output=True, text=True, timeout=60, env=env
@@ -305,6 +303,13 @@ def _codex(prompt, images, size, timeout, detail=None) -> bytes:
             f"Codex is not signed in with ChatGPT ({said[:120]}): run `codex login` with the "
             "ChatGPT account, so renders go on the subscription"
         )
+
+
+def _codex(prompt, images, size, timeout, detail=None) -> bytes:
+    detail = {} if detail is None else detail
+    binary = codex_bin()
+    env = _codex_env()
+    codex_signed_in(binary, env)
     with tempfile.TemporaryDirectory(prefix="llmlm-codex-") as folder:
         work = Path(folder)
         command = [binary, "exec", "--json", "--skip-git-repo-check", "--sandbox",

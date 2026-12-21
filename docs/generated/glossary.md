@@ -13,6 +13,7 @@
 - **Jev** (`llmlm.typesafe`): TypeSafe's System One model, named by the alias `jev-latest` to follow its newest release.
 - **ledger** (`llmlm.ledger`): one of four JSONL logs: `trace.jsonl`, `usage.jsonl`, `calls.jsonl`, `db-perf.jsonl`.
 - **lip sync** (`llmlm.video`): a video whose speaker's mouth is redrawn to follow a given sound.
+- **look** (`llmlm.vision`): one `look` call, one JSON answer back.
 - **look text** (`llmlm.cast`): the rendering rules sent after the description; the caller writes it and its hash is the `stylehash` part of a candidate name.
 - **mark** (`llmlm.picker`): a short phrase the host puts on a candidate ("from an earlier brief").
 - **model spend** (`llmlm.usage`): the dollars, calls, cached calls and tokens in a tool's `usage.jsonl`.
