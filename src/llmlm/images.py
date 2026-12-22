@@ -52,9 +52,10 @@ from pathlib import Path
 
 from . import image_prices, llm
 
-# gemini-2.5-flash-image is deprecated; Google names this its replacement
-# (ai.google.dev/gemini-api/docs/deprecations, 2026-10-22).
-DEFAULT_MODEL = "gemini/gemini-3.1-flash-lite-image"
+# (owner) The default renders on the owner's ChatGPT subscription through the Codex CLI, so a
+# caller that names no model runs up no per-image API bill. A caller that wants an API model
+# (speed, a cast pin) names it. The part after `codex/` is a label only.
+DEFAULT_MODEL = "codex/chatgpt"
 STAGE = "illustrations"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 API_TIMEOUT = 120
