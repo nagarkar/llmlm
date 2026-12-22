@@ -198,6 +198,46 @@ def test_candidate_names_parse_back_and_number_on_across_generations(tmp_path):
     assert cast.candidates(tmp_path / "absent") == [] and cast.candidates(tmp_path, None) == []
 
 
+@pytest.mark.parametrize("blob", [PNG, JPG], ids=["png", "jpeg"])
+def test_render_metadata_preserves_reference_roles_and_extra_overrides(tmp_path, blob):
+    dragon = _plate(tmp_path / "plates", "dragon-aaaaaaaa-0000-01.png")
+    stage = _plate(tmp_path / "plates", "stage-bbbbbbbb-0000-01.png")
+    request = cast.Request(
+        "a rider meets a dragon",
+        caption="The meeting",
+        look="ink on paper",
+        cast=("dragon",),
+        prior="stage",
+        count=2,
+        extra={"model": "recorded override", "custom": "a note"},
+    )
+    dates = iter([NOW, NOW.replace(day=21)])
+    folder = tmp_path / "renders"
+    result = cast.render(
+        folder,
+        "meeting",
+        request,
+        [cast.Character("dragon", dragon), cast.Character("stage", stage)],
+        _pin(),
+        AUTHORLM,
+        generator=Generator(blob),
+        now=lambda: next(dates),
+        parallel=1,
+    )
+    for name, date in zip(result.written, ("2026-11-20", "2026-11-21"), strict=True):
+        assert cast.read_metadata(folder / name, prefix="authorlm") == {
+            "prompt": "a rider meets a dragon",
+            "caption": "The meeting",
+            "style": "ink on paper",
+            "model": "recorded override",
+            "size": "1024x1024",
+            "cast": f"dragon={dragon.name}",
+            "prior": f"stage={stage.name}",
+            "date": date,
+            "custom": "a note",
+        }
+
+
 # -------------------------------------------------- fields stored in the image
 
 

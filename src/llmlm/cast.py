@@ -507,6 +507,27 @@ def resolve_pin(
 # --------------------------------------------------------------------- render
 
 
+def _render_metadata(
+    request: Request,
+    pin: Pin,
+    references: list[Reference],
+    prefix: str,
+    now: clock_module.Clock,
+) -> dict[str, str]:
+    return {
+        f"{prefix}:prompt": request.description,
+        f"{prefix}:caption": request.caption,
+        f"{prefix}:style": request.look,
+        f"{prefix}:model": pin.model,
+        f"{prefix}:size": pin.size,
+        f"{prefix}:off-model": "true" if pin.off_model else "",
+        f"{prefix}:cast": _cast_record(references, "cast"),
+        f"{prefix}:prior": _cast_record(references, "prior"),
+        f"{prefix}:date": now().strftime("%Y-%m-%d"),
+        **{f"{prefix}:{key}": value for key, value in request.extra.items()},
+    }
+
+
 def render(
     folder: Path,
     slug: str,
@@ -550,18 +571,7 @@ def render(
     def one(offset: int) -> str:
         image = generator(composed, request.input_image, plates)
         name = candidate_name(slug, deschash, stylehash, first + offset, image_ext(image))
-        stored = {
-            f"{prefix}:prompt": request.description,
-            f"{prefix}:caption": request.caption,
-            f"{prefix}:style": request.look,
-            f"{prefix}:model": pin.model,
-            f"{prefix}:size": pin.size,
-            f"{prefix}:off-model": "true" if pin.off_model else "",
-            f"{prefix}:cast": _cast_record(references, "cast"),
-            f"{prefix}:prior": _cast_record(references, "prior"),
-            f"{prefix}:date": now().strftime("%Y-%m-%d"),
-            **{f"{prefix}:{key}": value for key, value in request.extra.items()},
-        }
+        stored = _render_metadata(request, pin, references, prefix, now)
         files.write_atomic(folder / name, image_with_metadata(image, stored))
         return name
 
