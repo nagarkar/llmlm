@@ -386,6 +386,28 @@ def image_with_metadata(image: bytes, fields: Mapping[str, str]) -> bytes:
     return image
 
 
+def _read_png_metadata(data: bytes) -> dict[str, str]:
+    out: dict[str, str] = {}
+    position = 8
+    while position + 8 <= len(data):
+        length = int.from_bytes(data[position : position + 4], "big")
+        kind = data[position + 4 : position + 8]
+        body = data[position + 8 : position + 8 + length]
+        if kind == b"iTXt":
+            try:
+                keyword, rest = body.split(b"\x00", 1)
+                rest = rest[2:]  # compression flag and method
+                _language, rest = rest.split(b"\x00", 1)
+                _translated, text = rest.split(b"\x00", 1)
+                out.setdefault(keyword.decode("latin-1"), text.decode("utf-8", "replace"))
+            except ValueError:
+                pass
+        if kind == b"IEND":
+            break
+        position += 12 + length
+    return out
+
+
 def read_metadata(path: Path, prefix: str | None = None) -> dict[str, str]:
     """The fields `image_with_metadata` stored, read back; empty for an image with none. With a
     `prefix`, only that prefix's fields, named without it."""
@@ -393,23 +415,7 @@ def read_metadata(path: Path, prefix: str | None = None) -> dict[str, str]:
     # image_with_metadata prepends new fields, so the first occurrence wins.
     out: dict[str, str] = {}
     if data.startswith(_PNG_SIG):
-        position = 8
-        while position + 8 <= len(data):
-            length = int.from_bytes(data[position : position + 4], "big")
-            kind = data[position + 4 : position + 8]
-            body = data[position + 8 : position + 8 + length]
-            if kind == b"iTXt":
-                try:
-                    keyword, rest = body.split(b"\x00", 1)
-                    rest = rest[2:]  # compression flag and method
-                    _language, rest = rest.split(b"\x00", 1)
-                    _translated, text = rest.split(b"\x00", 1)
-                    out.setdefault(keyword.decode("latin-1"), text.decode("utf-8", "replace"))
-                except ValueError:
-                    pass
-            if kind == b"IEND":
-                break
-            position += 12 + length
+        out = _read_png_metadata(data)
     elif data.startswith(_JPEG_SIG):
         position = 2
         while position + 4 <= len(data) and data[position] == 0xFF:

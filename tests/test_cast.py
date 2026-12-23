@@ -56,6 +56,23 @@ class Generator:
         return self.blob
 
 
+@pytest.mark.parametrize(
+    "malformed", [b"broken", b"broken\x00\x00\x00", b"broken\x00\x00\x00en\x00"]
+)
+def test_png_metadata_skips_malformed_chunks_and_stops_at_iend(tmp_path, malformed):
+    path = tmp_path / "metadata.png"
+    path.write_bytes(
+        PNG[:33]
+        + _chunk(b"iTXt", malformed)
+        + _chunk(b"iTXt", b"authorlm:caption\x00\x00\x00en\x00caption\x00" + "café".encode())
+        + _chunk(b"iTXt", b"other:note\x00\x00\x00\x00\x00kept")
+        + PNG[33:]
+        + _chunk(b"iTXt", b"authorlm:after\x00\x00\x00\x00\x00ignored")
+    )
+    assert cast.read_metadata(path) == {"authorlm:caption": "café", "other:note": "kept"}
+    assert cast.read_metadata(path, "authorlm") == {"caption": "café"}
+
+
 # ------------------------------------------------------------------ references
 
 
