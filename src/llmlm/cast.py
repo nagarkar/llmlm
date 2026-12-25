@@ -534,6 +534,16 @@ def _render_metadata(
     }
 
 
+def _resolve_render_generator(generator: Generator | None, pin: Pin) -> Generator:
+    if generator is None:
+
+        def generator(prompt: str, input_image: bytes | None, plates: list[bytes]) -> bytes:
+            inputs = ([input_image] if input_image is not None else []) + plates
+            return images.generate_image(pin.model, prompt, images=inputs, size=pin.size)
+
+    return generator
+
+
 def render(
     folder: Path,
     slug: str,
@@ -562,11 +572,7 @@ def render(
     references = attach(characters, request, settings)
     composed = compose(request.description, reference_block(references, settings), request.look)
     plates = [reference.path.read_bytes() for reference in references]
-    if generator is None:
-
-        def generator(prompt: str, input_image: bytes | None, plates: list[bytes]) -> bytes:
-            inputs = ([input_image] if input_image is not None else []) + plates
-            return images.generate_image(pin.model, prompt, images=inputs, size=pin.size)
+    generator = _resolve_render_generator(generator, pin)
 
     deschash = desc_hash(request.description)
     stylehash = style_hash(request.look)

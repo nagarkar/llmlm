@@ -56,6 +56,41 @@ class Generator:
         return self.blob
 
 
+@pytest.mark.parametrize("input_image", [None, JPG])
+@pytest.mark.parametrize("injected", [False, True])
+def test_render_selects_generator_and_preserves_image_inputs(
+    tmp_path, monkeypatch, input_image, injected
+):
+    plate = _plate(tmp_path / "plates", "dragon-aaaaaaaa-0000-01.png")
+    calls = []
+
+    def generate_image(model, prompt, *, images, size):
+        calls.append((model, prompt, list(images), size))
+        return PNG
+
+    monkeypatch.setattr(images, "generate_image", generate_image)
+    generator = Generator() if injected else None
+    folder = tmp_path / "renders"
+    rendered = cast.render(
+        folder,
+        "scene",
+        cast.Request("a dragon", cast=("dragon",), input_image=input_image, count=1),
+        [cast.Character("dragon", plate)],
+        _pin(),
+        generator=generator,
+        now=lambda: NOW,
+        parallel=1,
+    )
+    if injected:
+        assert calls == []
+        assert generator.calls == [(rendered.composed, input_image, [plate.read_bytes()])]
+    else:
+        inputs = ([input_image] if input_image is not None else []) + [plate.read_bytes()]
+        assert calls == [("gemini/test-image", rendered.composed, inputs, "1024x1024")]
+    assert len(rendered.written) == 1
+    assert (folder / rendered.written[0]).is_file()
+
+
 @pytest.mark.parametrize(
     "malformed", [b"broken", b"broken\x00\x00\x00", b"broken\x00\x00\x00en\x00"]
 )
