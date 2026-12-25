@@ -54,11 +54,13 @@ def _page_problems(page: Page) -> list[str]:
 
 def _page_pick_problems(choice: Choice, files: set[str]) -> list[str]:
     problems: list[str] = []
-    for pick in choice.picks:
+    for position, pick in enumerate(choice.picks):
         if pick not in files:
             problems.append(
                 f"Choice '{choice.id}' has the pick '{pick}', which is not one of its candidates."
             )
+        elif pick in choice.picks[:position]:
+            problems.append(f"Choice '{choice.id}' has the pick '{pick}' twice.")
     if not choice.several and len(choice.picks) > 1:
         problems.append(f"Choice '{choice.id}' takes one pick and has {len(choice.picks)}.")
     return problems

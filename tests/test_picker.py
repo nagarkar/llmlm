@@ -232,6 +232,27 @@ def test_page_pick_problems_preserve_diagnostic_order(several):
     assert str(error.value) == " ".join(problems)
 
 
+@pytest.mark.parametrize("picks", [("a.png", "a.png"), ("a.png", "b.png", "a.png")])
+def test_duplicate_saved_picks_are_declined_before_rendering(picks):
+    choice = picker.Choice(
+        id="bridge",
+        title="Bridge",
+        candidates=(
+            picker.Candidate("a.png", "/img/a.png"),
+            picker.Candidate("b.png", "/img/b.png"),
+        ),
+        several=True,
+        picks=picks,
+    )
+    page = _page(choices=(choice,))
+    reply = picker.read_reply(_reply(("bridge", list(picks), "")), page)
+    assert reply.problems == ("'a.png' is picked twice for 'bridge'.",)
+    assert reply.picked == ()
+    with pytest.raises(picker.PickerError) as caught:
+        picker.render(page)
+    assert str(caught.value) == "Choice 'bridge' has the pick 'a.png' twice."
+
+
 def test_each_choice_shows_its_title_description_rule_and_note_box_with_a_label():
     text = picker.render(_page())
     tree = _parse(text)
