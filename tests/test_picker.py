@@ -171,6 +171,24 @@ def test_the_page_carries_no_inline_script_no_style_and_no_handler_attribute():
         assert not [name for name in attrs if name.startswith("on")], (tag, attrs)
 
 
+def test_page_url_problems_preserve_order_across_validation_boundary():
+    page = _page(
+        back_url="//back",
+        post_url="//post",
+        static_prefix="//assets",
+        brand=picker.Brand("Host", home_url="//home"),
+        choices=(),
+    )
+    with pytest.raises(picker.PickerError) as caught:
+        picker.render(page)
+    assert str(caught.value) == (
+        "The way back '//back' is not a path on the host: it must start with one '/'. "
+        "The post URL '//post' is not a path on the host: it must start with one '/'. "
+        "The static prefix '//assets' is not a path on the host: it must start with one '/'. "
+        "The brand URL '//home' is not a path on the host: it must start with one '/'."
+    )
+
+
 def test_the_page_makes_no_request_outside_the_host():
     tree = _parse(picker.render(_page()))
     for _, attrs in tree.tags:

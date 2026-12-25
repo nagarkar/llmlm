@@ -66,6 +66,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 
+from ._validation import _page_problems
+
 STATIC_FILES = ("picker.css", "picker.js")
 MAX_NOTE_CHARS = 2000
 MAX_REPLY_BYTES = 64 * 1024
@@ -169,62 +171,6 @@ def static_file(name: str) -> StaticFile | None:
         return None
     body = (resources.files(__name__) / "static" / name).read_bytes()
     return StaticFile(body, _CONTENT_TYPES[name])
-
-
-def _on_host(url: str) -> bool:
-    # Browsers strip tabs and line breaks before interpreting the URL's host.
-    if any(char in url for char in "\t\r\n"):
-        return False
-    return url.startswith("/") and not url.startswith("//") and "\\" not in url
-
-
-def _page_problems(page: Page) -> list[str]:
-    problems: list[str] = []
-
-    def path(what: str, url: str, of: str = "") -> None:
-        if not _on_host(url):
-            problems.append(
-                f"{what} '{url}'{of} is not a path on the host: it must start with one '/'."
-            )
-
-    path("The way back", page.back_url)
-    path("The post URL", page.post_url)
-    path("The static prefix", page.static_prefix)
-    if page.brand:
-        for url in (
-            page.brand.home_url,
-            page.brand.logo_url,
-            page.brand.favicon_url,
-            page.brand.favicon_png_url,
-            page.brand.touch_icon_url,
-        ):
-            if url:
-                path("The brand URL", url)
-    seen: set[str] = set()
-    for choice in page.choices:
-        if choice.id in seen:
-            problems.append(f"Two choices carry the id '{choice.id}'.")
-        seen.add(choice.id)
-        files: set[str] = set()
-        for candidate in choice.candidates:
-            if candidate.file in files:
-                problems.append(f"Choice '{choice.id}' offers the file '{candidate.file}' twice.")
-            files.add(candidate.file)
-            path("The image URL", candidate.url, f" of '{candidate.file}'")
-        problems.extend(_page_pick_problems(choice, files))
-    return problems
-
-
-def _page_pick_problems(choice: Choice, files: set[str]) -> list[str]:
-    problems: list[str] = []
-    for pick in choice.picks:
-        if pick not in files:
-            problems.append(
-                f"Choice '{choice.id}' has the pick '{pick}', which is not one of its candidates."
-            )
-    if not choice.several and len(choice.picks) > 1:
-        problems.append(f"Choice '{choice.id}' takes one pick and has {len(choice.picks)}.")
-    return problems
 
 
 def _e(text: str) -> str:
