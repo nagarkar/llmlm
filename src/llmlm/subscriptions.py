@@ -151,10 +151,10 @@ class CodexTransport:
                        "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"']  # fmt: skip
             for feature in CODEX_FEATURES_OFF:
                 command += ["--disable", feature]
-            if params.get("reasoning_effort"):
+            if effort:
                 command += [
                     "-c",
-                    f"model_reasoning_effort={json.dumps(params['reasoning_effort'])}",
+                    f"model_reasoning_effort={json.dumps(effort)}",
                 ]
             done = _run(model, [*command, "-"], prompt, work, env, timeout)
             usage, problem = _codex_outcome(done.stdout)

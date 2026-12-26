@@ -125,6 +125,22 @@ def test_a_subscription_model_prices_to_nothing_and_is_never_unpriced(tmp_path):
     assert not [line for line in table.problems([CODEX]) if CODEX in line]
 
 
+@pytest.mark.parametrize(
+    ("suffix", "params", "expected"),
+    [
+        ("/low", {}, ['model_reasoning_effort="low"']),
+        ("/low", {"reasoning_effort": "high"}, ['model_reasoning_effort="high"']),
+        ("", {"reasoning_effort": "low"}, ['model_reasoning_effort="low"']),
+        ("", {}, []),
+    ],
+)
+def test_codex_passes_the_resolved_effort_to_the_cli(fake_codex, suffix, params, expected):
+    subscriptions.CodexTransport().send(CODEX + suffix, MESSAGES, params, tag="t")
+    argv = fake_codex()["argv"]
+    assert argv[argv.index("-m") + 1] == "gpt-6-luna"
+    assert [arg for arg in argv if arg.startswith("model_reasoning_effort=")] == expected
+
+
 def test_an_effort_in_the_model_string_is_used_unless_the_call_names_one():
     split = subscriptions.model_and_effort
     assert split("codex/gpt-6-luna", {}) == ("gpt-6-luna", "")
