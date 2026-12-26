@@ -794,7 +794,9 @@ class Client:
         """`call(model)` for the first model of the list whose account has something left
         (the package docstring, "A model list"). One model alone is always asked."""
         if len(models) == 1:
-            return call(models[0])
+            reply = call(models[0])
+            self.availability.clear(models[0], self._key_for(models[0], api_key))
+            return reply
         marks = {m: self.availability.blocked(m, self._key_for(m, api_key)) for m in models}
         candidates = [model for model in models if marks[model] is None] or list(models)
         skipped = [

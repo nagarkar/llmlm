@@ -135,6 +135,22 @@ def test_one_model_alone_is_always_asked(make):
     assert ask(make(vendors, models=GEMINI)).model == GEMINI
 
 
+@pytest.mark.parametrize("reason", ["credits", "rate"])
+@pytest.mark.parametrize("api_key", [None, "test-key"])
+def test_a_single_model_success_clears_its_mark_for_later_runs(make, reason, api_key):
+    failed = make(Vendors(gemini=empty(GEMINI, reason)))
+    assert ask(failed, api_key=api_key).model == CODEX
+
+    recovered = Vendors()
+    reply = ask(make(recovered, models=GEMINI), api_key=api_key)
+    assert reply.model == GEMINI and not reply.cached
+    assert recovered.asked == [GEMINI]
+
+    later = Vendors()
+    assert ask(make(later), api_key=api_key).model == GEMINI
+    assert later.asked == [GEMINI]
+
+
 def test_a_reply_cached_for_any_model_of_the_list_is_served_first(make):
     client = make(Vendors(gemini=empty(GEMINI)))
     first = ask(client)
