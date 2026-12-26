@@ -1,7 +1,9 @@
 """LLM: the model transport, reply cache, usage ledger lines and spend caps.
 
 LiteLLM runs in-process; the vendor is the model string's prefix and reads its own key from the
-environment. Importing this module does not import litellm until a real call is made.
+environment. Importing this module does not import litellm until a real call is made. A model string
+that starts with a CLI's name (`codex/gpt-6-luna`) goes through that CLI on the owner's
+subscription instead (`llmlm.subscriptions`): no key, no cost, and no spend cap.
 
 Every call: renders a prompt (`llmlm.prompts`), consults the cache
 (`<root>/llm-cache/<sha256>.json`, keyed by model, temperature and messages), calls the vendor
@@ -102,6 +104,16 @@ class VendorError(RuntimeError):
     """The vendor or the network failed (timeout, 5xx, a rate limit that
     outlasted the retries): the step fails, the stage records it, and the run
     goes on to the next video."""
+
+
+class OutOfAllowance(VendorError):
+    """The vendor turned the call down because the account has none left, not because of the
+    call: `reason` is "credits" (a balance or a plan's allowance is used up) or "rate" (too many
+    calls, and the retries did not outlast it). Nothing was billed."""
+
+    def __init__(self, message: str, *, reason: str):
+        super().__init__(message)
+        self.reason = reason
 
 
 class _RejectedReply(RuntimeError):
@@ -211,7 +223,14 @@ MODEL_PROFILES: tuple[tuple[str, ModelProfile], ...] = (
 UNKNOWN_PROFILE = ModelProfile("unknown", VENDOR_DEFAULT_ONLY, False)
 
 
+# A CLI's request contract is the CLI's own and the same for each of its models, so these rows are
+# per CLI: no temperature, no reply format, an effort level.
+SUBSCRIPTION_PROFILES = {"codex": ModelProfile("codex-cli", VENDOR_DEFAULT_ONLY, False)}
+
+
 def model_profile(model: str) -> ModelProfile:
+    if prices_mod.is_subscription(model):
+        return SUBSCRIPTION_PROFILES[model.split("/", 1)[0]]
     for name, profile in MODEL_PROFILES:
         if model == name:
             return profile
@@ -282,6 +301,22 @@ def profile_row(model: str, params: dict, rejected: list[str]) -> str:
     json_mode = "response_format" in params and "response_format" not in rejected
     name = model.split("/", 1)[-1]
     return f'("{model}", ModelProfile("{name}", {temperature}, {json_mode}))'
+
+
+# An account with nothing left, as the vendors word it. "Exceeded your current quota" is not here:
+# Gemini says it for a per-minute limit too, so it is a 429 like any other.
+CREDIT_MARKERS = (
+    "credits are depleted",
+    "insufficient_quota",
+    "credit balance is too low",
+    "billing_hard_limit_reached",
+    '"code": 402',
+)
+
+
+def out_of_credits(error: BaseException) -> bool:
+    text = str(error).lower()
+    return getattr(error, "status_code", None) == 402 or any(m in text for m in CREDIT_MARKERS)
 
 
 def retry_status(error: BaseException) -> int | None:
@@ -395,7 +430,10 @@ class LiteLLMTransport:
                 response = completion(model=model, messages=messages, **params)
                 break
             except Exception as error:  # noqa: BLE001 - vendor errors are many; classify by status
-                text = str(error).splitlines()[0][:200] if str(error) else type(error).__name__
+                # the whole message on one line: litellm puts the vendor's sentence after the first
+                text = " ".join(str(error).split())[:500] or type(error).__name__
+                if out_of_credits(error):
+                    raise OutOfAllowance(f"{model}: {text}", reason="credits") from error
                 status = retry_status(error)
                 if status is not None and attempt < MAX_ATTEMPTS:
                     wait = RETRY_SLEEP_S * attempt
@@ -411,6 +449,8 @@ class LiteLLMTransport:
                         f"was shaped from a wrong MODEL_PROFILES row. Add or correct the "
                         f"row in llmlm/llm.py: {profile_row(model, params, rejected)}"
                     ) from error
+                if status == 429:
+                    raise OutOfAllowance(f"{model}: {text}", reason="rate") from error
                 raise VendorError(f"{model}: {text}") from error
         if response is None:
             raise VendorError(f"{model}: no reply after {MAX_ATTEMPTS} attempts")
@@ -495,6 +535,12 @@ SCRIPTS: Path | None = None
 
 def default_transport() -> Transport:
     return ScriptedTransport(SCRIPTS) if SCRIPTS is not None else LiteLLMTransport()
+
+
+def subscription_transport(model: str) -> Transport:
+    from . import subscriptions  # it imports this module
+
+    return subscriptions.transport_for(model)
 
 
 def price_usd(
@@ -612,6 +658,11 @@ def parse_json_object(text: str) -> Any:
     return parsed
 
 
+def _kind(model: str) -> str:
+    """The ledger's `kind`: who pays for a call to this model."""
+    return "subscription" if prices_mod.is_subscription(model) else "api"
+
+
 class Client:
     def __init__(
         self,
@@ -679,6 +730,13 @@ class Client:
             elif entry["event"] == "done" and entry.get("outcome") != "no_reply":
                 most.pop(entry["call"], None)
         return sum(most.values())
+
+    def _transport(self, model: str) -> Transport:
+        """The CLI for a subscription model; the client's own transport for every other, and for
+        all of them when that is a scripted or injected one."""
+        if self.transport.name == "litellm" and prices_mod.is_subscription(model):
+            return subscription_transport(model)
+        return self.transport
 
     def check_spend_cap(self, stage: str, tag: str) -> None:
         """Raise SpendCapReached, naming the cap, before a billed call that a
@@ -825,7 +883,8 @@ class Client:
             # miss with no key means the stage is skipped, recorded as such,
             # never attempted against the vendor.
             raise NotConfigured(f"{key_env} is not set; {stage} is off")
-        self.check_spend_cap(stage, tag)
+        if not prices_mod.is_subscription(model):
+            self.check_spend_cap(stage, tag)
         params = self._completion_params(stage, prompt, profile, temperature)
         raw: RawReply | None = None
         attempts = 0
@@ -859,7 +918,8 @@ class Client:
                     raise BadReply(
                         f"{stage} for {tag}: {last_error}", attempts, raw.text
                     ) from error
-                self.check_spend_cap(stage, tag)
+                if not prices_mod.is_subscription(model):
+                    self.check_spend_cap(stage, tag)
         assert raw is not None
         write_atomic(
             cache_path,
@@ -1076,7 +1136,8 @@ class Client:
             and not os.environ.get(key_env)
         ):
             raise NotConfigured(f"{key_env} is not set; {stage} is off")
-        self.check_spend_cap(stage, tag)
+        if not prices_mod.is_subscription(model):
+            self.check_spend_cap(stage, tag)
         params: dict = {"_stage": stage}
         if temperature is not None:
             params["temperature"] = temperature
@@ -1271,7 +1332,7 @@ class Client:
             }
         )
         try:
-            raw = self.transport.send(
+            raw = self._transport(model).send(
                 model,
                 messages,
                 {
@@ -1294,6 +1355,9 @@ class Client:
                     flat_text(messages),
                     rejected.text,
                 )
+            raise
+        except OutOfAllowance:
+            done("not_sent")  # turned down before any work: nothing was billed
             raise
         except VendorError:
             done("no_reply")
@@ -1333,7 +1397,7 @@ class Client:
                 "tokens_in": raw.tokens_in,
                 "tokens_out": raw.tokens_out,
                 "cost_usd": raw.cost_usd,
-                "kind": "api",
+                "kind": _kind(model),
                 "cached": False,
                 "tag": tag,
                 "outcome": outcome,
@@ -1350,7 +1414,7 @@ class Client:
                 "tokens_in": reply.tokens_in,
                 "tokens_out": reply.tokens_out,
                 "cost_usd": reply.cost_usd,
-                "kind": "api",
+                "kind": _kind(reply.model),
                 "cached": reply.cached,
                 "tag": tag,
                 "outcome": "ok",

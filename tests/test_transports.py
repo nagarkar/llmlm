@@ -241,3 +241,36 @@ def test_without_custom_headers_an_anthropic_call_is_unchanged(monkeypatch):
     transport, calls = _transport([], [])
     transport.send("anthropic/claude-haiku-4-5", [], {}, tag="t")
     assert "extra_headers" not in calls[0]
+
+
+GEMINI_402 = (
+    "litellm.BadRequestError: GeminiException - {\n"
+    '  "error": {\n    "code": 402,\n'
+    '    "message": "Your prepayment credits are depleted. Please go to AI Studio",\n'
+    '    "status": "RESOURCE_EXHAUSTED"\n  }\n}'
+)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        Exception(GEMINI_402),
+        VendorFailure("Payment required", status_code=402),
+        Exception("RateLimitError: Error code: 429 - {'code': 'insufficient_quota'}"),
+        Exception("AnthropicException - Your credit balance is too low to access the API"),
+    ],
+)
+def test_an_account_with_no_credits_is_out_of_allowance_at_once_with_the_vendors_words(failure):
+    calls = []
+
+    def completion(**kwargs):
+        calls.append(kwargs)
+        raise failure
+
+    transport = llm.LiteLLMTransport(
+        completion=completion, cost=lambda r: 0.0, sleep=lambda s: None
+    )
+    with pytest.raises(llm.OutOfAllowance) as caught:
+        transport.send("gemini/x", [], {}, tag="t")
+    assert caught.value.reason == "credits" and len(calls) == 1
+    assert " ".join(str(failure).split())[:80] in str(caught.value)

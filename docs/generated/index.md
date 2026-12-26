@@ -102,6 +102,14 @@ Schemas: the JSON schemas of the files llmlm owns, the ledger lines.
 
 Never imports: llm, ledger.
 
+## `llmlm.subscriptions`
+
+`src/llmlm/subscriptions.py`
+
+Subscriptions: a text call through a vendor's own CLI, on the owner's plan and not a meter.
+
+Never imports: usage, estimate, ledger.
+
 ## `llmlm.typesafe`
 
 `src/llmlm/typesafe.py`
