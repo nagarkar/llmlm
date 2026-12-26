@@ -16,7 +16,9 @@ know it). Each carries the page it was verified at and the date; an override old
 `MAX_AGE` is a `doctor` warning naming the page to check, never silently refreshed. An override
 wins over the map.
 
-A model in neither place prices to None: an unknown cost is null, never an estimate.
+A model in neither place prices to None: an unknown cost is null, never an estimate. A model
+reached through a CLI on the owner's plan (`SUBSCRIPTION_CHANNELS`, `llmlm.subscriptions`) prices
+to 0.0: it bills no meter.
 
 Never imports: llm, ledger, usage.
 
@@ -46,6 +48,12 @@ SOURCE_URL = (
 )
 MAX_AGE = timedelta(days=7)
 FETCH_TIMEOUT_S = 30
+# The first part of a model string that names a vendor's CLI on the owner's subscription.
+SUBSCRIPTION_CHANNELS = ("codex", "claude-cli")
+
+
+def is_subscription(model: str) -> bool:
+    return "/" in model and model.split("/", 1)[0] in SUBSCRIPTION_CHANNELS
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +230,8 @@ class Prices:
         cache_read: int = 0,
         cache_write: int = 0,
     ) -> float | None:
+        if is_subscription(model):
+            return 0.0
         rates = self.rates(model)
         if rates is None:
             return None
@@ -230,7 +240,7 @@ class Prices:
     def problems(self, models: Iterable[str] = ()) -> list[str]:
         """What a tool's `doctor` says: a stale cache that could not be refreshed, an override
         past its verification age, and every one of `models` with no price."""
-        unpriced = [model for model in models if self.rates(model) is None]
+        unpriced = [m for m in models if not is_subscription(m) and self.rates(m) is None]
         out: list[str] = []
         if self.problem:
             out.append(self.problem)

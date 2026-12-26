@@ -2,6 +2,7 @@
 
 # Glossary
 
+- **availability mark** (`llmlm.availability`): the remembered fact that an account is out of credits or rate-limited, with its expiry.
 - **candidate** (`llmlm.cast`): one rendered image file of a request; a request's candidates are numbered on from 01 and the number never resets.
 - **character** (`llmlm.cast`): a figure or a stage that must look the same in every picture; a slug and, once picked, a plate.
 - **choice** (`llmlm.picker`): one thing the owner picks for (a character's plate, a scene's stills): an id, a title, its candidates, its picks and its pick note. It takes one pick, or several in order.
@@ -33,6 +34,7 @@
 - **reference** (`llmlm.cast`): a plate attached to a render, in the order the reference text names it: the request's cast, then its prior plate.
 - **render** (`llmlm.images`): one `generate_image` call, one image back.
 - **spend cap** (`llmlm.llm`): `[llm].max_usd_per_run` (per run) or `[llm].max_usd_per_day` (per day) in a tool's settings: the client raises `SpendCapReached` before a call that would exceed it. A source it stops is recorded failed with a reason that starts `budget` (the stored name).
+- **subscription call** (`llmlm.subscriptions`): a text call through a vendor's CLI. Its ledger line has kind `subscription`, the vendor's token counts and cost 0.0; spend caps do not count or stop it.
 - **tier** (`llmlm.image_prices`): Gemini's output size class, 1K, 2K or 4K.
 - **tool** (`llmlm`): a repo that calls a model through llmlm (ytlm, beelm, corpuslm, mailerlm, supplylm, authorlm, gamelm, podlm).
 - **usage** (`llmlm.ledger`): model spend: `usage.jsonl`, one line per model call.

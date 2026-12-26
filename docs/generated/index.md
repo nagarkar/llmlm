@@ -8,6 +8,14 @@
 
 llmlm: the one model-call layer for the lm repos, a library with no command line.
 
+## `llmlm.availability`
+
+`src/llmlm/availability.py`
+
+Availability: which models' accounts have nothing left right now, remembered across runs.
+
+Never imports: llm, ledger, usage.
+
 ## `llmlm.cast`
 
 `src/llmlm/cast.py`
@@ -101,6 +109,14 @@ Never imports: llm, ledger.
 Schemas: the JSON schemas of the files llmlm owns, the ledger lines.
 
 Never imports: llm, ledger.
+
+## `llmlm.subscriptions`
+
+`src/llmlm/subscriptions.py`
+
+Subscriptions: a text call through a vendor's own CLI, on the owner's plan and not a meter.
+
+Never imports: usage, estimate, ledger.
 
 ## `llmlm.typesafe`
 

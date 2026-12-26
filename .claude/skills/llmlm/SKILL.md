@@ -11,6 +11,14 @@ run verbs call it.
 - Call a model with a versioned prompt, cached, parsed strictly, under the spend
   caps — `llmlm.llm.Client(root, config, validator=..., schema_loader=...)`,
   then `complete(stage, prompt, variables, tag=...)`
+- Run a text call on a subscription instead of a billed API — name the model
+  `codex/<model>` (ChatGPT plan, Codex CLI) or `claude-cli/<model>` (Claude
+  plan, Claude Code), with an optional effort: `codex/gpt-6-luna/low`
+- Use a second model when the first runs out of credits — give `model` a list,
+  `["gemini/gemini-3.1-flash-lite", "codex/gpt-6-luna"]`; only no credits or
+  too many calls moves on, never another error. What is remembered is in
+  `~/.llmlm/unavailable.json` (60 minutes, `[llm].out_of_credits_minutes`);
+  delete the file to ask every account again at once
 - What would a run cost at the configured model, before spending —
   `Client.estimate(prompt, [variables, ...])`; the prompt's front matter sets
   `expected_output_tokens`

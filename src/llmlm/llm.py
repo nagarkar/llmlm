@@ -1,7 +1,9 @@
 """LLM: the model transport, reply cache, usage ledger lines and spend caps.
 
 LiteLLM runs in-process; the vendor is the model string's prefix and reads its own key from the
-environment. Importing this module does not import litellm until a real call is made.
+environment. Importing this module does not import litellm until a real call is made. A model
+string that starts with a CLI's name (`codex/gpt-6-luna`, `claude-cli/haiku`) goes through that
+CLI on the owner's subscription instead (`llmlm.subscriptions`): no key, no cost, no spend cap.
 
 Every call: renders a prompt (`llmlm.prompts`), consults the cache
 (`<root>/llm-cache/<sha256>.json`, keyed by model, temperature and messages), calls the vendor
@@ -43,6 +45,23 @@ replies from earlier tools stay valid only while it is byte for byte what it was
 
 Never imports: usage.
 
+**A model list.** Wherever a model is named (a section's `model`, the `model` argument of a call) a
+list of model strings may stand: `["gemini/gemini-3.1-flash-lite", "codex/gpt-6-luna"]`. The first
+is used; the next one is used only when the one before it is out of allowance (`OutOfAllowance`: no
+credits, or too many calls after the retries). That fact is remembered for a while
+(`llmlm.availability`; `[llm].out_of_credits_minutes`, default 60), so later calls and runs go
+straight to the next. When every model of the list is marked they are all tried again in order,
+since skipping them all could only fail. Every switch says so on stderr, and the reply, its
+provenance and its ledger line name the model that answered.
+A reply already cached for any model of the list is served before any call is made.
+
+Decisions:
+- A list falls back only when an account has nothing left. A malformed request, a rejected
+  parameter, a bad or truncated reply, a missing key, a timeout, an overloaded vendor and a
+  reached spend cap all fail as they do for one model. This is the exception to metalm's "No
+  fallback chains" (`coding.md`, "LLM calls"). Enforced by:
+  tests/test_fallback.py::test_no_other_failure_falls_back. (owner)
+
 A tool that builds its own messages (content blocks with `cache_control` breakpoints, authorlm's
 drafting) calls `Client.complete_messages` instead: the same cache (keyed by `messages_sha256`),
 caps, price and ledger, with `max_tokens`, `reasoning_effort` and `thinking_budget` as call knobs,
@@ -66,12 +85,13 @@ import os
 import sys
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import availability as availability_mod
 from . import clock as clock_mod
 from . import prices as prices_mod
 from .estimate import Estimate, approximate_tokens, estimate
@@ -102,6 +122,16 @@ class VendorError(RuntimeError):
     """The vendor or the network failed (timeout, 5xx, a rate limit that
     outlasted the retries): the step fails, the stage records it, and the run
     goes on to the next video."""
+
+
+class OutOfAllowance(VendorError):
+    """The vendor turned the call down because the account has none left, not because of the
+    call: `reason` is "credits" (a balance or a plan's allowance is used up) or "rate" (too many
+    calls, and the retries did not outlast it). Nothing was billed."""
+
+    def __init__(self, message: str, *, reason: str):
+        super().__init__(message)
+        self.reason = reason
 
 
 class _RejectedReply(RuntimeError):
@@ -211,11 +241,33 @@ MODEL_PROFILES: tuple[tuple[str, ModelProfile], ...] = (
 UNKNOWN_PROFILE = ModelProfile("unknown", VENDOR_DEFAULT_ONLY, False)
 
 
+# A CLI's request contract is the CLI's own and the same for each of its models, so these rows are
+# per CLI: no temperature, no reply format, an effort level.
+SUBSCRIPTION_PROFILES = {
+    "codex": ModelProfile("codex-cli", VENDOR_DEFAULT_ONLY, False),
+    "claude-cli": ModelProfile("claude-cli", VENDOR_DEFAULT_ONLY, False),
+}
+
+
 def model_profile(model: str) -> ModelProfile:
+    if prices_mod.is_subscription(model):
+        return SUBSCRIPTION_PROFILES[model.split("/", 1)[0]]
     for name, profile in MODEL_PROFILES:
         if model == name:
             return profile
     return UNKNOWN_PROFILE
+
+
+def model_list(value: Any) -> tuple[str, ...]:
+    """A configured `model`, one string or a list of them, as a tuple; () when unset."""
+    if not value:
+        return ()
+    return (value,) if isinstance(value, str) else tuple(str(model) for model in value)
+
+
+def first_model(value: Any) -> str:
+    """The model a setting asks for first: what a tool names as its configured model, and prices."""
+    return next(iter(model_list(value)), "")
 
 
 def unprofiled_models(config: dict, sections: Iterable[str]) -> list[str]:
@@ -224,24 +276,27 @@ def unprofiled_models(config: dict, sections: Iterable[str]) -> list[str]:
     row."""
     out = []
     for section in sections:
-        model = (config.get(section) or {}).get("model")
-        if model and model_profile(model) is UNKNOWN_PROFILE:
-            out.append(
-                f"[{section}].model {model} has no MODEL_PROFILES row (llmlm/llm.py); "
-                "it gets the plain request (no temperature, no JSON mode)"
-            )
+        for model in model_list((config.get(section) or {}).get("model")):
+            if model_profile(model) is UNKNOWN_PROFILE:
+                out.append(
+                    f"[{section}].model {model} has no MODEL_PROFILES row (llmlm/llm.py); "
+                    "it gets the plain request (no temperature, no JSON mode)"
+                )
     return out
 
 
 def check_temperatures(config: dict, sections: Iterable[str]) -> None:
     """A `temperature` set for a model that takes none (its row says
     VENDOR_DEFAULT_ONLY, or it has no row) is a config error naming the key:
-    the request would silently not carry it."""
+    the request would silently not carry it. In a list, one model that takes it is enough."""
     for section in sections:
         values = config.get(section) or {}
         if "temperature" not in values or "model" not in values:
             continue
-        model = values["model"]
+        models = model_list(values["model"])
+        if any(model_profile(model).temperature == ANY for model in models):
+            continue
+        model = first_model(models)
         profile = model_profile(model)
         if profile.temperature == VENDOR_DEFAULT_ONLY:
             why = (
@@ -282,6 +337,22 @@ def profile_row(model: str, params: dict, rejected: list[str]) -> str:
     json_mode = "response_format" in params and "response_format" not in rejected
     name = model.split("/", 1)[-1]
     return f'("{model}", ModelProfile("{name}", {temperature}, {json_mode}))'
+
+
+# An account with nothing left, as the vendors word it. "Exceeded your current quota" is not here:
+# Gemini says it for a per-minute limit too, so it is a 429 like any other.
+CREDIT_MARKERS = (
+    "credits are depleted",
+    "insufficient_quota",
+    "credit balance is too low",
+    "billing_hard_limit_reached",
+    '"code": 402',
+)
+
+
+def out_of_credits(error: BaseException) -> bool:
+    text = str(error).lower()
+    return getattr(error, "status_code", None) == 402 or any(m in text for m in CREDIT_MARKERS)
 
 
 def retry_status(error: BaseException) -> int | None:
@@ -395,7 +466,10 @@ class LiteLLMTransport:
                 response = completion(model=model, messages=messages, **params)
                 break
             except Exception as error:  # noqa: BLE001 - vendor errors are many; classify by status
-                text = str(error).splitlines()[0][:200] if str(error) else type(error).__name__
+                # the whole message on one line: litellm puts the vendor's sentence after the first
+                text = " ".join(str(error).split())[:500] or type(error).__name__
+                if out_of_credits(error):
+                    raise OutOfAllowance(f"{model}: {text}", reason="credits") from error
                 status = retry_status(error)
                 if status is not None and attempt < MAX_ATTEMPTS:
                     wait = RETRY_SLEEP_S * attempt
@@ -411,6 +485,8 @@ class LiteLLMTransport:
                         f"was shaped from a wrong MODEL_PROFILES row. Add or correct the "
                         f"row in llmlm/llm.py: {profile_row(model, params, rejected)}"
                     ) from error
+                if status == 429:
+                    raise OutOfAllowance(f"{model}: {text}", reason="rate") from error
                 raise VendorError(f"{model}: {text}") from error
         if response is None:
             raise VendorError(f"{model}: no reply after {MAX_ATTEMPTS} attempts")
@@ -495,6 +571,12 @@ SCRIPTS: Path | None = None
 
 def default_transport() -> Transport:
     return ScriptedTransport(SCRIPTS) if SCRIPTS is not None else LiteLLMTransport()
+
+
+def subscription_transport(model: str) -> Transport:
+    from . import subscriptions  # it imports this module
+
+    return subscriptions.transport_for(model)
 
 
 def price_usd(
@@ -612,6 +694,15 @@ def parse_json_object(text: str) -> Any:
     return parsed
 
 
+def _why(reason: str) -> str:
+    return "out of credits" if reason == "credits" else "rate-limited"
+
+
+def _kind(model: str) -> str:
+    """The ledger's `kind`: who pays for a call to this model."""
+    return "subscription" if prices_mod.is_subscription(model) else "api"
+
+
 class Client:
     def __init__(
         self,
@@ -625,6 +716,7 @@ class Client:
         clock: clock_mod.Clock = clock_mod.utc_now,
         verb: str = "call",
         prices: prices_mod.Prices | None = None,
+        availability: availability_mod.Availability | None = None,
     ):
         self.root = Path(root)
         self.clock = clock
@@ -638,6 +730,10 @@ class Client:
         self.transport = transport or default_transport()
         if isinstance(self.transport, ScriptedTransport) and self.transport.prices is None:
             self.transport.prices = self.prices
+        # which accounts have nothing left; a scripted or injected transport keeps its own in memory
+        self.availability = availability or availability_mod.Availability(
+            availability_mod.STATE_PATH if self.transport.name == "litellm" else None, clock=clock
+        )
         # callable(schema_name, obj) → raises ValueError on mismatch (the strict parse)
         self.validator = validator
         # callable(schema_name) → the schema dict sent as json_schema, for a model whose row
@@ -648,6 +744,7 @@ class Client:
         self.max_usd_day = (config.get("llm") or {}).get("max_usd_per_day")
         self.spent_usd = 0.0
         self.calls = 0
+        self._said: set[str] = set()
         self._spent_before_today: float | None = None  # read once, at the first billed call
 
     # -- the spend caps --
@@ -679,6 +776,60 @@ class Client:
             elif entry["event"] == "done" and entry.get("outcome") != "no_reply":
                 most.pop(entry["call"], None)
         return sum(most.values())
+
+    def _transport(self, model: str) -> Transport:
+        """The CLI for a subscription model; the client's own transport for every other, and for
+        all of them when that is a scripted or injected one."""
+        if self.transport.name == "litellm" and prices_mod.is_subscription(model):
+            return subscription_transport(model)
+        return self.transport
+
+    @staticmethod
+    def _key_for(model: str, api_key: str | None) -> str:
+        return api_key or os.environ.get(vendor_key_env(model), "")
+
+    def _first_available(
+        self, models: tuple[str, ...], call: Callable[[str], Reply], api_key: str | None = None
+    ) -> Reply:
+        """`call(model)` for the first model of the list whose account has something left
+        (the package docstring, "A model list"). One model alone is always asked."""
+        if len(models) == 1:
+            return call(models[0])
+        marks = {m: self.availability.blocked(m, self._key_for(m, api_key)) for m in models}
+        candidates = [model for model in models if marks[model] is None] or list(models)
+        skipped = [
+            f"{model} is {_why(mark.reason)} until {mark.until} ({mark.said})"
+            for model, mark in marks.items()
+            if mark is not None and model not in candidates
+        ]
+        for model in candidates:
+            if skipped:
+                self._say_fallback(skipped, model)
+            key = self._key_for(model, api_key)
+            try:
+                reply = call(model)
+            except OutOfAllowance as error:
+                minutes = (self.config.get("llm") or {}).get("out_of_credits_minutes")
+                mark = self.availability.mark(
+                    model,
+                    key,
+                    reason=error.reason,
+                    said=str(error),
+                    minutes=minutes if error.reason == "credits" else None,
+                )
+                skipped.append(f"{model} is {_why(mark.reason)} until {mark.until} ({mark.said})")
+                continue
+            if marks[model] is not None:
+                self.availability.clear(model, key)
+            return reply
+        raise OutOfAllowance("no model has any allowance left: " + "; ".join(skipped),
+                             reason="credits")  # fmt: skip
+
+    def _say_fallback(self, skipped: list[str], model: str) -> None:
+        said = f"fallback: using {model}; " + "; ".join(skipped)
+        if said not in self._said:  # once per client, not once per call
+            self._said.add(said)
+            print(said, file=sys.stderr)
 
     def check_spend_cap(self, stage: str, tag: str) -> None:
         """Raise SpendCapReached, naming the cap, before a billed call that a
@@ -735,11 +886,31 @@ class Client:
         messages = [{"role": "user", "content": prompt.render(variables)}]
         return model, profile, temperature, messages, payload_sha256(model, temperature, messages)
 
+    def _models(self, prompt: Prompt, model: str | Sequence[str] | None) -> tuple[str, ...]:
+        return model_list(model or self.stage_config(prompt)["model"])
+
+    def _cached_model(self, models: tuple[str, ...], key: Callable[[str], str]) -> str | None:
+        """The first model of the list with a cached reply under `key(model)`."""
+        for model in models:
+            if (self.cache_dir / f"{key(model)}.json").exists():
+                return model
+        return None
+
     def payload_hash(
-        self, prompt: Prompt, variables: dict[str, str], *, model: str | None = None
+        self,
+        prompt: Prompt,
+        variables: dict[str, str],
+        *,
+        model: str | Sequence[str] | None = None,
     ) -> str:
-        """The reply-cache key (and the ledger's payload sha256) of a call, before it is made."""
-        return self._payload(prompt, variables, model)[4]
+        """The reply-cache key (and the ledger's payload sha256) of a call, before it is made. Of a
+        model list: the key of the reply the cache holds, else the first model's."""
+        models = self._models(prompt, model)
+
+        def key(name: str) -> str:
+            return self._payload(prompt, variables, name)[4]
+
+        return key(self._cached_model(models, key) or models[0])
 
     def lookup(
         self,
@@ -752,8 +923,10 @@ class Client:
         """The cached reply `complete` would serve for these variables, or None when the call
         would reach the model. Reads the cache only: no call, no ledger entry, no file written. A
         cached reply that fails `check` or the schema is None too: a run would not serve it."""
+        models = self._models(prompt, None)
+        cached_at = self._cached_model(models, lambda m: self._payload(prompt, variables, m)[4])
         model, profile, _temperature, _messages, payload_hash = self._payload(
-            prompt, variables, None
+            prompt, variables, cached_at or models[0]
         )
         cache_path = self.cache_dir / f"{payload_hash}.json"
         if not cache_path.exists():
@@ -787,13 +960,27 @@ class Client:
         variables: dict[str, str],
         *,
         tag: str,
-        model: str | None = None,
+        model: str | Sequence[str] | None = None,
         check=None,
     ) -> Reply:
-        """`check(parsed)` raises ValueError for a reply that parses and
-        matches the schema but is wrong for this call (an index outside the
-        batch); it runs BEFORE the reply is cached, so a bad reply is never
-        served from cache."""
+        """One call at the section's model, or at `model`; a list of models falls back as the
+        package docstring says ("A model list").
+
+        `check(parsed)` raises ValueError for a reply that parses and matches the schema but is
+        wrong for this call (an index outside the batch); it runs BEFORE the reply is cached, so
+        a bad reply is never served from cache."""
+        models = self._models(prompt, model)
+
+        def call(name: str) -> Reply:
+            return self._complete_at(stage, prompt, variables, name, tag=tag, check=check)
+
+        cached_at = self._cached_model(models, lambda m: self._payload(prompt, variables, m)[4])
+        return call(cached_at) if cached_at else self._first_available(models, call)
+
+    def _complete_at(
+        self, stage: str, prompt: Prompt, variables: dict[str, str], model: str, *, tag: str, check
+    ) -> Reply:
+        """`complete` at one model."""
         model, profile, temperature, messages, payload_hash = self._payload(
             prompt, variables, model
         )
@@ -825,7 +1012,8 @@ class Client:
             # miss with no key means the stage is skipped, recorded as such,
             # never attempted against the vendor.
             raise NotConfigured(f"{key_env} is not set; {stage} is off")
-        self.check_spend_cap(stage, tag)
+        if not prices_mod.is_subscription(model):
+            self.check_spend_cap(stage, tag)
         params = self._completion_params(stage, prompt, profile, temperature)
         raw: RawReply | None = None
         attempts = 0
@@ -859,7 +1047,8 @@ class Client:
                     raise BadReply(
                         f"{stage} for {tag}: {last_error}", attempts, raw.text
                     ) from error
-                self.check_spend_cap(stage, tag)
+                if not prices_mod.is_subscription(model):
+                    self.check_spend_cap(stage, tag)
         assert raw is not None
         write_atomic(
             cache_path,
@@ -936,7 +1125,7 @@ class Client:
         self,
         stage: str,
         messages: list[dict],
-        model: str | None,
+        model: str,
         temperature: Any,
         max_tokens: int | None,
         reasoning_effort: str | None,
@@ -945,9 +1134,6 @@ class Client:
         """(model, profile, temperature, reasoning effort, cache key) of a messages call, after the
         model's profile has had its say: what `complete_messages` sends and keys the cache on."""
         section = self.config.get(stage) or {}
-        model = model or section.get("model")
-        if not model:
-            raise NotConfigured(f"[{stage}].model is not set; the {stage} stage is off")
         profile = model_profile(model)
         if temperature == "config":
             temperature = section.get("temperature", 0.2)
@@ -970,16 +1156,28 @@ class Client:
         stage: str,
         messages: list[dict],
         *,
-        model: str | None = None,
+        model: str | Sequence[str] | None = None,
         temperature: Any = "config",
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
         thinking_budget: int | None = None,
     ) -> str:
-        """The reply-cache key `complete_messages` would use, before the call is made."""
-        return self._messages_key(
-            stage, messages, model, temperature, max_tokens, reasoning_effort, thinking_budget
-        )[4]
+        """The reply-cache key `complete_messages` would use, before the call is made. Of a model
+        list: the key of the reply the cache holds, else the first model's."""
+        models = self._stage_models(stage, model)
+
+        def key(name: str) -> str:
+            return self._messages_key(
+                stage, messages, name, temperature, max_tokens, reasoning_effort, thinking_budget
+            )[4]
+
+        return key(self._cached_model(models, key) or models[0])
+
+    def _stage_models(self, stage: str, model: str | Sequence[str] | None) -> tuple[str, ...]:
+        models = model_list(model or (self.config.get(stage) or {}).get("model"))
+        if not models:
+            raise NotConfigured(f"[{stage}].model is not set; the {stage} stage is off")
+        return models
 
     @staticmethod
     def _messages_format_params(profile: ModelProfile, response_format: dict | None) -> dict:
@@ -998,7 +1196,7 @@ class Client:
         messages: list[dict],
         *,
         tag: str,
-        model: str | None = None,
+        model: str | Sequence[str] | None = None,
         temperature: Any = "config",
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
@@ -1012,7 +1210,8 @@ class Client:
         """One call from raw messages (a tool that builds its own, with content blocks and
         `cache_control` breakpoints), through the same cache, caps, price and ledger as `complete`.
 
-        The model is `model`, else `[<stage>].model`. `temperature` is the section's (default 0.2)
+        The model is `model`, else `[<stage>].model`; either may be a list ("A model list" in the
+        package docstring). `temperature` is the section's (default 0.2)
         unless given (None sends none); the model's profile wins over both. `reasoning_effort` is
         sent only where the profile allows it; `thinking_budget` becomes `thinking`. The reply is
         text: `parsed` is `parse(text)` when `parse` is given (a ValueError is a bad reply), else
@@ -1022,6 +1221,51 @@ class Client:
         nothing; never part of the payload hash, so recordings still match. Raises Refused and
         TruncatedReply (never cached), NotConfigured (no key and no recording), SpendCapReached,
         VendorError."""
+        models = self._stage_models(stage, model)
+
+        def key(name: str) -> str:
+            return self._messages_key(
+                stage, messages, name, temperature, max_tokens, reasoning_effort, thinking_budget
+            )[4]
+
+        def call(name: str) -> Reply:
+            return self._complete_messages_at(
+                stage,
+                messages,
+                name,
+                tag=tag,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                thinking_budget=thinking_budget,
+                timeout=timeout,
+                api_base=api_base,
+                api_key=api_key,
+                parse=parse,
+                response_format=response_format,
+            )
+
+        cached_at = self._cached_model(models, key)
+        return call(cached_at) if cached_at else self._first_available(models, call, api_key)
+
+    def _complete_messages_at(
+        self,
+        stage: str,
+        messages: list[dict],
+        model: str,
+        *,
+        tag: str,
+        temperature: Any,
+        max_tokens: int | None,
+        reasoning_effort: str | None,
+        thinking_budget: int | None,
+        timeout: float | None,
+        api_base: str | None,
+        api_key: str | None,
+        parse,
+        response_format: dict | None,
+    ) -> Reply:
+        """`complete_messages` at one model."""
         model, profile, temperature, reasoning_effort, payload_hash = self._messages_key(
             stage, messages, model, temperature, max_tokens, reasoning_effort, thinking_budget
         )
@@ -1076,7 +1320,8 @@ class Client:
             and not os.environ.get(key_env)
         ):
             raise NotConfigured(f"{key_env} is not set; {stage} is off")
-        self.check_spend_cap(stage, tag)
+        if not prices_mod.is_subscription(model):
+            self.check_spend_cap(stage, tag)
         params: dict = {"_stage": stage}
         if temperature is not None:
             params["temperature"] = temperature
@@ -1147,23 +1392,23 @@ class Client:
         prompt: Prompt,
         variables: Iterable[dict[str, str]],
         *,
-        model: str | None = None,
+        model: str | Sequence[str] | None = None,
         expected_output_tokens: int | None = None,
     ) -> Estimate:
         """What completing `prompt` once per item of `variables` would cost at the configured
-        model, before any call: payloads already cached are free. The output size is
-        `expected_output_tokens`, else the prompt's front matter, else 0."""
-        payloads = []
-        resolved = model
-        for item in variables:
-            resolved, _profile, _temperature, messages, payload_hash = self._payload(
-                prompt, item, model
+        model, before any call: payloads already cached are free. A model list is priced at its
+        first model. The output size is `expected_output_tokens`, else the prompt's front matter,
+        else 0."""
+        models = self._models(prompt, model)
+        payloads = [
+            (
+                self._payload(prompt, item, models[0])[3],
+                self.payload_hash(prompt, item, model=models),
             )
-            payloads.append((messages, payload_hash))
-        if resolved is None:
-            resolved = self.stage_config(prompt)["model"]
+            for item in variables
+        ]
         return estimate(
-            resolved,
+            models[0],
             payloads,
             expected_output_tokens=(
                 expected_output_tokens
@@ -1271,7 +1516,7 @@ class Client:
             }
         )
         try:
-            raw = self.transport.send(
+            raw = self._transport(model).send(
                 model,
                 messages,
                 {
@@ -1294,6 +1539,9 @@ class Client:
                     flat_text(messages),
                     rejected.text,
                 )
+            raise
+        except OutOfAllowance:
+            done("not_sent")  # turned down before any work: nothing was billed
             raise
         except VendorError:
             done("no_reply")
@@ -1333,7 +1581,7 @@ class Client:
                 "tokens_in": raw.tokens_in,
                 "tokens_out": raw.tokens_out,
                 "cost_usd": raw.cost_usd,
-                "kind": "api",
+                "kind": _kind(model),
                 "cached": False,
                 "tag": tag,
                 "outcome": outcome,
@@ -1350,7 +1598,7 @@ class Client:
                 "tokens_in": reply.tokens_in,
                 "tokens_out": reply.tokens_out,
                 "cost_usd": reply.cost_usd,
-                "kind": "api",
+                "kind": _kind(reply.model),
                 "cached": reply.cached,
                 "tag": tag,
                 "outcome": "ok",
