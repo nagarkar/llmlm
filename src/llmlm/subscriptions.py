@@ -9,6 +9,12 @@ the reasoning effort (`codex/gpt-6-luna/low`), which a call's own `reasoning_eff
 from `-o`. It needs the ChatGPT sign-in (`llmlm.images.codex_signed_in`), and the API keys are
 taken out of its environment, so a call can never bill a meter.
 
+`claude-cli/<model>`: `claude -p` in an empty scratch folder, on Claude Code's own sign-in (an
+alias such as `haiku`, or a full model name). `anthropic/<model>` stays the API, billed by the
+call. The binary is `LLMLM_CLAUDE_BIN`, else `claude` on PATH, else `~/.local/bin/claude` (a
+launch agent has a bare PATH). The child gets no `ANTHROPIC_*` variable, which would bill the API
+key, and none of the variables a surrounding Claude Code session sets.
+
 A model call answers from its prompt alone, and prompts carry text nobody vetted (transcripts):
 the CLI's tools are turned off, not only sandboxed, and the user's own settings are not read.
 
@@ -30,6 +36,9 @@ Terms:
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -51,11 +60,20 @@ CODEX_FEATURES_OFF = (
 )  # fmt: skip
 
 # What a vendor says when a plan's allowance is used up.
-LIMIT_MARKERS = ("usage limit", "hit your limit", "limit reached", "out of credits", "rate limit")
+LIMIT = re.compile(
+    r"usage limit|hit your .{0,30}limit|limit reached|out of credits|rate.?limit"
+    r"|credit balance (is )?too low",
+    re.IGNORECASE,
+)
 
-
-def says_limit(text: str) -> bool:
-    return any(marker in text.lower() for marker in LIMIT_MARKERS)
+CLAUDE_BIN_ENV = "LLMLM_CLAUDE_BIN"
+CLAUDE_HOME_BIN = Path.home() / ".local" / "bin" / "claude"
+# `--restricted` and `--tools ""` leave no built-in tool, `--strict-mcp-config` no server; no
+# settings file, skill or session of the owner's is read or written.
+CLAUDE_FLAGS = (
+    "-p", "--output-format", "json", "--restricted", "--tools", "", "--strict-mcp-config",
+    "--disable-slash-commands", "--no-session-persistence",
+)  # fmt: skip
 
 
 def _text(content) -> str:
@@ -97,7 +115,7 @@ def _run(name: str, command: list[str], prompt: str, folder: Path, env: dict, ti
 
 def _failure(model: str, said: str) -> llm.VendorError:
     said = " ".join(said.split())[:400] or "no message"
-    if says_limit(said):
+    if LIMIT.search(said):
         return llm.OutOfAllowance(f"{model}: {said}", reason="credits")
     return llm.VendorError(f"{model}: {said}")
 
@@ -175,7 +193,72 @@ def _codex_outcome(stdout: str) -> tuple[dict, str]:
     return usage, problem
 
 
-_TRANSPORTS = {"codex": CodexTransport()}
+def claude_bin() -> str:
+    named = os.environ.get(CLAUDE_BIN_ENV, "")
+    found = named or shutil.which("claude") or str(CLAUDE_HOME_BIN)
+    if not os.access(found, os.X_OK):
+        raise llm.NotConfigured(
+            f"the Claude CLI is not at {found}: install Claude Code or set {CLAUDE_BIN_ENV}"
+        )
+    return os.path.abspath(found)
+
+
+def _claude_env() -> dict:
+    """The environment for `claude` on its own sign-in: no API key or endpoint, no other cloud,
+    nothing from a Claude Code session this runs inside; a token from `claude setup-token` stays."""
+    keep = "CLAUDE_CODE_OAUTH_TOKEN"
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if name == keep or not name.startswith(("ANTHROPIC_", "CLAUDE"))
+    }
+
+
+class ClaudeTransport:
+    name = "claude-cli"
+
+    def send(self, model: str, messages: list[dict], params: dict, *, tag: str) -> llm.RawReply:
+        system, prompt = split_messages(messages)
+        name, effort = model_and_effort(model, params)
+        instructions = "\n\n".join(filter(None, (INSTRUCTIONS, system)))
+        command = [claude_bin(), *CLAUDE_FLAGS, "--model", name, "--system-prompt", instructions]
+        if effort:
+            command += ["--effort", effort]
+        timeout = float(params.get("timeout") or CLI_TIMEOUT_S)
+        with tempfile.TemporaryDirectory(prefix="llmlm-claude-text-") as scratch:
+            done = _run(model, command, prompt, Path(scratch), _claude_env(), timeout)
+        try:
+            body = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            body = None
+        if not isinstance(body, dict):
+            raise _failure(model, done.stderr or done.stdout)
+        said = str(body.get("result") or "")
+        if body.get("is_error") or done.returncode != 0:
+            if "not logged in" in said.lower() or "/login" in said:
+                raise llm.NotConfigured(
+                    f"Claude Code is not signed in ({said[:120]}): run `claude`"
+                )
+            if body.get("api_error_status") in (402, 429):
+                raise llm.OutOfAllowance(f"{model}: {said[:400]}", reason="credits")
+            raise _failure(model, said or done.stderr)
+        usage = body.get("usage") or {}
+        reply = llm.RawReply(
+            text=said,
+            tokens_in=int(usage.get("input_tokens") or 0),
+            tokens_out=int(usage.get("output_tokens") or 0),
+            cost_usd=0.0,
+            cache_read=int(usage.get("cache_read_input_tokens") or 0),
+            cache_write=int(usage.get("cache_creation_input_tokens") or 0),
+        )
+        if body.get("stop_reason") == "max_tokens":
+            raise llm.TruncatedReply("reply cut off by the token limit (max_tokens)", reply)
+        if body.get("stop_reason") == "refusal":
+            raise llm.Refused(f"{model} declined to answer", reply)
+        return reply
+
+
+_TRANSPORTS = {"codex": CodexTransport(), "claude-cli": ClaudeTransport()}
 
 
 def transport_for(model: str) -> llm.Transport:

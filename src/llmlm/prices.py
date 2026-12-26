@@ -49,7 +49,7 @@ SOURCE_URL = (
 MAX_AGE = timedelta(days=7)
 FETCH_TIMEOUT_S = 30
 # The first part of a model string that names a vendor's CLI on the owner's subscription.
-SUBSCRIPTION_CHANNELS = ("codex",)
+SUBSCRIPTION_CHANNELS = ("codex", "claude-cli")
 
 
 def is_subscription(model: str) -> bool:

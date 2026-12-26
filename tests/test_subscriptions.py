@@ -130,3 +130,84 @@ def test_an_effort_in_the_model_string_is_used_unless_the_call_names_one():
     assert split("codex/gpt-6-luna", {}) == ("gpt-6-luna", "")
     assert split("codex/gpt-6-luna/low", {}) == ("gpt-6-luna", "low")
     assert split("codex/gpt-6-luna/low", {"reasoning_effort": "high"}) == ("gpt-6-luna", "high")
+
+
+FAKE_CLAUDE = textwrap.dedent(
+    """\
+    #!/usr/bin/env python3
+    import json, os, sys
+    from pathlib import Path
+    Path(os.environ["FAKE_LOG"]).write_text(json.dumps({
+        "argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.listdir("."),
+        "env": sorted(k for k in os.environ if k.startswith(("ANTHROPIC_", "CLAUDE")))}))
+    body = {"is_error": False, "result": "hello", "stop_reason": "end_turn", "usage": {
+        "input_tokens": 3, "cache_creation_input_tokens": 50, "output_tokens": 7}}
+    body.update(json.loads(os.environ.get("FAKE_BODY", "{}")))
+    print(json.dumps(body))
+    sys.exit(1 if body["is_error"] else 0)
+    """
+)
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    binary = tmp_path / "claude"
+    binary.write_text(FAKE_CLAUDE)
+    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv(subscriptions.CLAUDE_BIN_ENV, str(binary))
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log.json"))
+    return lambda: json.loads((tmp_path / "log.json").read_text())
+
+
+def ask_claude(tmp_path):
+    return client(tmp_path).complete_messages(
+        "greeting", MESSAGES, tag="t", model="claude-cli/haiku/low"
+    )
+
+
+def test_a_claude_call_has_no_tools_and_runs_on_the_cli_s_own_sign_in(
+    tmp_path, fake_claude, monkeypatch
+):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDECODE", "CLAUDE_CODE_SIMPLE"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+    reply = ask_claude(tmp_path)
+    seen = fake_claude()
+    argv = seen["argv"]
+    assert reply.raw == "hello" and (reply.cost_usd, reply.cache_write) == (0.0, 50)
+    assert seen["stdin"] == "Say hello." and seen["cwd"] == []
+    assert seen["env"] == ["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv
+    assert argv[argv.index("--model") + 1] == "haiku" and argv[argv.index("--effort") + 1] == "low"
+    assert "Be brief." in argv[argv.index("--system-prompt") + 1]
+    assert usage_lines(tmp_path)[0]["kind"] == "subscription"
+
+
+@pytest.mark.parametrize(
+    ("body", "raised"),
+    [
+        ({"is_error": True, "api_error_status": 429, "result": "x"}, llm.OutOfAllowance),
+        ({"is_error": True, "result": "You've hit your weekly limit"}, llm.OutOfAllowance),
+        ({"is_error": True, "result": "Credit balance is too low"}, llm.OutOfAllowance),
+        ({"is_error": True, "result": "Not logged in · Please run /login"}, llm.NotConfigured),
+        ({"is_error": True, "api_error_status": 404, "result": "no model"}, llm.VendorError),
+        ({"stop_reason": "max_tokens"}, llm.TruncatedReply),
+        ({"stop_reason": "refusal"}, llm.Refused),
+    ],
+)
+def test_each_way_claude_can_fail_is_told_apart(tmp_path, fake_claude, monkeypatch, body, raised):
+    monkeypatch.setenv("FAKE_BODY", json.dumps(body))
+    with pytest.raises(raised) as caught:
+        ask_claude(tmp_path)
+    assert caught.type is raised
+
+
+def test_a_reply_that_talks_about_limits_is_a_reply(tmp_path, fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_BODY", json.dumps({"result": "He hit your usage limit, then /login"}))
+    assert "usage limit" in ask_claude(tmp_path).raw
+
+
+def test_a_missing_claude_cli_is_not_configured(tmp_path, monkeypatch):
+    monkeypatch.setenv(subscriptions.CLAUDE_BIN_ENV, str(tmp_path / "nope"))
+    with pytest.raises(llm.NotConfigured, match="Claude CLI"):
+        ask_claude(tmp_path)

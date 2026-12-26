@@ -2,6 +2,7 @@
 
 # Glossary
 
+- **availability mark** (`llmlm.availability`): the remembered fact that an account is out of credits or rate-limited, with its expiry.
 - **candidate** (`llmlm.cast`): one rendered image file of a request; a request's candidates are numbered on from 01 and the number never resets.
 - **character** (`llmlm.cast`): a figure or a stage that must look the same in every picture; a slug and, once picked, a plate.
 - **choice** (`llmlm.picker`): one thing the owner picks for (a character's plate, a scene's stills): an id, a title, its candidates, its picks and its pick note. It takes one pick, or several in order.

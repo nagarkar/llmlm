@@ -8,6 +8,14 @@
 
 llmlm: the one model-call layer for the lm repos, a library with no command line.
 
+## `llmlm.availability`
+
+`src/llmlm/availability.py`
+
+Availability: which models' accounts have nothing left right now, remembered across runs.
+
+Never imports: llm, ledger, usage.
+
 ## `llmlm.cast`
 
 `src/llmlm/cast.py`
