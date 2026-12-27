@@ -215,6 +215,12 @@ def _claude_env() -> dict:
 
 
 class ClaudeTransport:
+    """Run text model calls through Claude Code's CLI using its own sign-in.
+
+    `send` takes a model, text messages and call parameters and returns an `llm.RawReply`
+    with the answer, token usage and zero recorded cost.
+    """
+
     name = "claude-cli"
 
     def send(self, model: str, messages: list[dict], params: dict, *, tag: str) -> llm.RawReply:
