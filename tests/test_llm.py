@@ -128,6 +128,41 @@ def test_the_cache_key_is_byte_for_byte_what_it_always_was(model, temperature, m
     assert llm.payload_sha256(model, temperature, messages) == expected
 
 
+def test_messages_cache_preserves_serialized_record_and_replays(tmp_path):
+    raw = llm.RawReply("réponse", 12, 3, 0.01, cache_read=4, cache_write=5)
+    sent = []
+
+    class Recorder:
+        name = "recorder"
+
+        def send(self, model, messages, params, *, tag):
+            sent.append(model)
+            return raw
+
+    caller = Client(tmp_path / "root", CONFIG, transport=Recorder(), prices=prices(tmp_path))
+    messages = [{"role": "user", "content": "Héllo"}]
+    first = caller.complete_messages("greeting", messages, tag="first")
+    expected = {
+        "model": FLASH_LITE,
+        "temperature": 0.2,
+        "messages": messages,
+        "reply": "réponse",
+        "tokens_in": 12,
+        "tokens_out": 3,
+        "cache_read": 4,
+        "cache_write": 5,
+        "finish_reason": raw.finish_reason,
+        "cost_usd": 0.01,
+        "requested_at": first.requested_at,
+    }
+    cache_path = caller.cache_dir / f"{first.payload_sha256}.json"
+    assert cache_path.read_bytes() == json.dumps(expected, ensure_ascii=False, indent=1).encode()
+    again = caller.complete_messages("greeting", messages, tag="again")
+    assert again.cached and again.raw == first.raw and again.cost_usd == 0.0
+    assert (again.tokens_in, again.tokens_out, again.cache_read, again.cache_write) == (12, 3, 4, 5)
+    assert sent == [FLASH_LITE] and caller.calls == 1
+
+
 def test_a_cache_entry_stored_before_the_move_is_served_without_a_call(prompt, tmp_path):
     """tests/fixtures/llm_cache/<hash>.json is named by a hash the old code computed for this
     prompt rendered with word=hello, on the model below with no temperature."""

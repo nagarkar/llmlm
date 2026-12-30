@@ -1366,26 +1366,37 @@ class Client:
             raise
         write_atomic(
             cache_path,
-            json.dumps(
-                {
-                    "model": model,
-                    "temperature": temperature,
-                    "messages": without_cache_control(messages),
-                    "reply": raw.text,
-                    "tokens_in": raw.tokens_in,
-                    "tokens_out": raw.tokens_out,
-                    "cache_read": raw.cache_read,
-                    "cache_write": raw.cache_write,
-                    "finish_reason": raw.finish_reason,
-                    "cost_usd": raw.cost_usd,
-                    "requested_at": requested_at,
-                },
-                ensure_ascii=False,
-                indent=1,
-            ),
+            self._messages_cache_json(model, temperature, messages, raw, requested_at),
         )
         self._ledger(stage, prompt, reply, tag)
         return reply
+
+    @staticmethod
+    def _messages_cache_json(
+        model: str,
+        temperature: Any,
+        messages: list[dict],
+        raw: RawReply,
+        requested_at: str,
+    ) -> str:
+        """Serialize a messages reply for the on-disk cache."""
+        return json.dumps(
+            {
+                "model": model,
+                "temperature": temperature,
+                "messages": without_cache_control(messages),
+                "reply": raw.text,
+                "tokens_in": raw.tokens_in,
+                "tokens_out": raw.tokens_out,
+                "cache_read": raw.cache_read,
+                "cache_write": raw.cache_write,
+                "finish_reason": raw.finish_reason,
+                "cost_usd": raw.cost_usd,
+                "requested_at": requested_at,
+            },
+            ensure_ascii=False,
+            indent=1,
+        )
 
     def estimate(
         self,
