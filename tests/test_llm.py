@@ -163,6 +163,43 @@ def test_messages_cache_preserves_serialized_record_and_replays(tmp_path):
     assert sent == [FLASH_LITE] and caller.calls == 1
 
 
+@pytest.mark.parametrize("cap", ["max_usd_per_run", "max_usd_per_day"])
+@pytest.mark.parametrize("cost", [None, 0.0])
+def test_complete_preserves_unpriced_reply_handling(prompt, tmp_path, monkeypatch, cap, cost):
+    sent, checked = [], []
+
+    class Recorder:
+        name = "recorder"
+
+        def send(self, model, messages, params, *, tag):
+            sent.append(model)
+            return llm.RawReply('{"greeting": "hello"}', 12, 3, cost)
+
+    caller = Client(
+        tmp_path / "root",
+        CONFIG | {"llm": {cap: 1.0}},
+        transport=Recorder(),
+        validator=validate,
+        schema_loader=greeting_schema,
+        prices=prices(tmp_path),
+    )
+    monkeypatch.setattr(caller.prices, "price_usd", lambda *args: None)
+    if cost is None:
+        with pytest.raises(llm.SpendCapReached, match="has no price in the table") as caught:
+            caller.complete("greet", prompt, {"word": "hello"}, tag="t", check=checked.append)
+        assert cap in str(caught.value)
+        assert checked == []
+        assert list(caller.cache_dir.glob("*.json")) == []
+        line = usage_lines(tmp_path)[0]
+        assert line["outcome"] == "bad_reply" and line["cost_usd"] is None
+    else:
+        reply = caller.complete("greet", prompt, {"word": "hello"}, tag="t", check=checked.append)
+        assert reply.cost_usd == 0.0 and not reply.cached
+        assert checked == [{"greeting": "hello"}]
+    assert sent == [FLASH_LITE] and caller.calls == 1
+    assert len(usage_lines(tmp_path)) == 1
+
+
 def test_a_cache_entry_stored_before_the_move_is_served_without_a_call(prompt, tmp_path):
     """tests/fixtures/llm_cache/<hash>.json is named by a hash the old code computed for this
     prompt rendered with word=hello, on the model below with no temperature."""
