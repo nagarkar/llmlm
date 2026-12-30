@@ -1023,16 +1023,7 @@ class Client:
             attempts += 1
             raw, elapsed = self._send_and_account(stage, prompt, model, messages, params, tag)
             self._log(stage, tag, payload_hash, messages, raw, elapsed, attempts)
-            if self.capped and raw.cost_usd is None:
-                # A run must not be able to outspend its cap and a cost is never estimated, so
-                # an unpriced model under a cap stops here.
-                self._ledger_raw(stage, prompt, model, raw, tag, "bad_reply")
-                cap_name = RUN_CAP if self.max_usd is not None else DAY_CAP
-                raise SpendCapReached(
-                    f"{model} has no price in the table, so the spend caps cannot "
-                    f"be enforced; add a row to llmlm/prices.py OVERRIDES or remove {cap_name}",
-                    cap_name,
-                )
+            self._check_completion_price(stage, prompt, model, raw, tag)
             try:
                 parsed = self._parse(
                     prompt, raw.text, stage, payload_hash, attempts=attempts, check=check
@@ -1083,6 +1074,20 @@ class Client:
         )
         self._ledger(stage, prompt, reply, tag)
         return reply
+
+    def _check_completion_price(
+        self, stage: str, prompt: Prompt, model: str, raw: RawReply, tag: str
+    ) -> None:
+        if self.capped and raw.cost_usd is None:
+            # A run must not be able to outspend its cap and a cost is never estimated, so
+            # an unpriced model under a cap stops here.
+            self._ledger_raw(stage, prompt, model, raw, tag, "bad_reply")
+            cap_name = RUN_CAP if self.max_usd is not None else DAY_CAP
+            raise SpendCapReached(
+                f"{model} has no price in the table, so the spend caps cannot "
+                f"be enforced; add a row to llmlm/prices.py OVERRIDES or remove {cap_name}",
+                cap_name,
+            )
 
     def _completion_params(
         self, stage: str, prompt: Prompt, profile: ModelProfile, temperature: float | None
