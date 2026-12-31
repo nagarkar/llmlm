@@ -128,6 +128,42 @@ def test_the_cache_key_is_byte_for_byte_what_it_always_was(model, temperature, m
     assert llm.payload_sha256(model, temperature, messages) == expected
 
 
+@pytest.mark.parametrize("transport_name", ["litellm", "recorder"])
+@pytest.mark.parametrize("credentials", ["missing", "environment", "explicit"])
+def test_messages_preserve_credential_checks_and_cached_access(
+    tmp_path, monkeypatch, transport_name, credentials
+):
+    sent = []
+    key_env = llm.vendor_key_env(FLASH_LITE)
+    monkeypatch.delenv(key_env, raising=False)
+    if credentials == "environment":
+        monkeypatch.setenv(key_env, "test-key")
+    api_key = "test-key" if credentials == "explicit" else None
+
+    class Recorder:
+        name = transport_name
+
+        def send(self, model, messages, params, *, tag):
+            sent.append(model)
+            return llm.RawReply("hello", 1, 1, 0.0)
+
+    caller = Client(tmp_path / "root", CONFIG, transport=Recorder(), prices=prices(tmp_path))
+    messages = [{"role": "user", "content": "hello"}]
+    if transport_name == "litellm" and credentials == "missing":
+        with pytest.raises(llm.NotConfigured) as caught:
+            caller.complete_messages("greeting", messages, tag="first", api_key=api_key)
+        assert str(caught.value) == f"{key_env} is not set; greeting is off"
+        assert sent == []
+        return
+
+    first = caller.complete_messages("greeting", messages, tag="first", api_key=api_key)
+    assert not first.cached and first.raw == "hello"
+    monkeypatch.delenv(key_env, raising=False)
+    again = caller.complete_messages("greeting", messages, tag="again")
+    assert again.cached and again.raw == "hello"
+    assert sent == [FLASH_LITE]
+
+
 def test_messages_cache_preserves_serialized_record_and_replays(tmp_path):
     raw = llm.RawReply("réponse", 12, 3, 0.01, cache_read=4, cache_write=5)
     sent = []
