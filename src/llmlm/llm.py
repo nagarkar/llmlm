@@ -1253,6 +1253,17 @@ class Client:
         cached_at = self._cached_model(models, key)
         return call(cached_at) if cached_at else self._first_available(models, call, api_key)
 
+    def _check_messages_credentials(self, model: str, api_key: str | None, stage: str) -> None:
+        """Require vendor credentials for an uncached LiteLLM messages call."""
+        key_env = vendor_key_env(model)
+        if (
+            self.transport.name == "litellm"
+            and key_env
+            and not api_key
+            and not os.environ.get(key_env)
+        ):
+            raise NotConfigured(f"{key_env} is not set; {stage} is off")
+
     def _complete_messages_at(
         self,
         stage: str,
@@ -1317,14 +1328,7 @@ class Client:
             reply = reply_from(json.loads(cache_path.read_text(encoding="utf-8")), from_cache=True)
             self._ledger(stage, prompt, reply, tag)
             return reply
-        key_env = vendor_key_env(model)
-        if (
-            self.transport.name == "litellm"
-            and key_env
-            and not api_key
-            and not os.environ.get(key_env)
-        ):
-            raise NotConfigured(f"{key_env} is not set; {stage} is off")
+        self._check_messages_credentials(model, api_key, stage)
         if not prices_mod.is_subscription(model):
             self.check_spend_cap(stage, tag)
         params: dict = {"_stage": stage}
