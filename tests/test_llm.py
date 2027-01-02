@@ -490,6 +490,21 @@ def test_a_section_or_model_that_is_absent_is_not_configured(prompt, tmp_path):
         )
 
 
+@pytest.mark.parametrize("model", ["", [], None])
+@pytest.mark.parametrize("operation", ["complete", "lookup", "payload_hash", "estimate"])
+def test_an_empty_prompt_model_is_not_configured(prompt, tmp_path, model, operation):
+    caller = client(tmp_path, config={"greeting": {"model": model}})
+    variables = {"word": "x"}
+    operations = {
+        "complete": lambda: caller.complete("greet", prompt, variables, tag="t"),
+        "lookup": lambda: caller.lookup("greet", prompt, variables),
+        "payload_hash": lambda: caller.payload_hash(prompt, variables),
+        "estimate": lambda: caller.estimate(prompt, [variables]),
+    }
+    with pytest.raises(llm.NotConfigured, match=r"\[greeting\].model is not set"):
+        operations[operation]()
+
+
 def test_a_real_transport_with_no_vendor_key_declines_before_any_call(
     prompt, tmp_path, monkeypatch
 ):
