@@ -887,7 +887,10 @@ class Client:
         return model, profile, temperature, messages, payload_sha256(model, temperature, messages)
 
     def _models(self, prompt: Prompt, model: str | Sequence[str] | None) -> tuple[str, ...]:
-        return model_list(model or self.stage_config(prompt)["model"])
+        models = model_list(model or self.stage_config(prompt)["model"])
+        if not models:
+            raise NotConfigured(f"[{prompt.config_section}].model is not set")
+        return models
 
     def _cached_model(self, models: tuple[str, ...], key: Callable[[str], str]) -> str | None:
         """The first model of the list with a cached reply under `key(model)`."""
